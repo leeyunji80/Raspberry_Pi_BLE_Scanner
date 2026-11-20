@@ -1,0 +1,29 @@
+package com.team8.soundwalk.preprocess
+
+/** 전처리(FR-PRE). 앱과 분리된 순수 함수라 단위 테스트가 쉽다. */
+object Preprocessor {
+    const val TEMP_MIN = -20f
+    const val TEMP_MAX = 70f
+    const val ECO2_MIN = 400
+    const val ECO2_MAX = 10_000
+    private const val DAY_MS = 24 * 3_600_000L
+
+    /** FR-PRE-01 범위 검사. 센서 편향(+7℃)을 포함한 원시값 기준. */
+    fun validTemp(t: Float?) = t != null && t in TEMP_MIN..TEMP_MAX
+    fun validEco2(c: Int?) = c != null && c in ECO2_MIN..ECO2_MAX
+
+    /** FR-PRE-04 패킷 시각이 폰 시각과 24시간 넘게 다르면 수신 시각을 쓴다. 결과는 epoch ms. */
+    fun sanitizeTime(measuredAtMs: Long, nowMs: Long): Long =
+        if (measuredAtMs <= 0 || kotlin.math.abs(nowMs - measuredAtMs) > DAY_MS) nowMs else measuredAtMs
+
+    /** FR-PRE-02 센서별 오프셋 보정. 표에 없으면 0. */
+    fun calibrate(temp: Float, offset: Float = 0f) = temp - offset
+
+    /** FR-PRE-03 직전 값들의 중앙값에서 [limit]℃ 넘게 벗어나면 스파이크. 값이 3개 미만이면 판단하지 않는다. */
+    fun isSpike(value: Float, recent: List<Float>, limit: Float = 3f): Boolean {
+        if (recent.size < 3) return false
+        val s = recent.sorted()
+        val median = if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
+        return kotlin.math.abs(value - median) > limit
+    }
+}

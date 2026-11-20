@@ -1,0 +1,163 @@
+package com.team8.soundwalk.service
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.team8.soundwalk.R
+import com.team8.soundwalk.ble.BleScanner
+import com.team8.soundwalk.ble.SensorRegistry
+import com.team8.soundwalk.data.BleSensorRepository
+import com.team8.soundwalk.data.SnapshotUploader
+import com.team8.soundwalk.network.ApiClient
+import com.team8.soundwalk.music.LogMusicEngine
+import com.team8.soundwalk.music.MusicEngine
+import com.team8.soundwalk.music.toLevels
+import com.team8.soundwalk.ui.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+
+/**
+ * 화면을 꺼도 BLE 스캔과 음악 갱신을 유지하는 Foreground Service.
+ * 흐름: BleScanner → BleSensorRepository(스냅샷) → [WalkState] 와 [MusicEngine].
+ */
+class WalkService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var job: Job? = null
+    private var engine: MusicEngine? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> stopWalk()
+            else -> startWalk()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startWalk() {
+        if (job?.isActive == true) {
+            WalkState.log("이미 실행 중입니다.")
+            return
+        }
+        if (!hasPermission(Manifest.permission.BLUETOOTH_SCAN)) {
+            WalkState.log("블루투스 권한이 없어 시작하지 못했습니다.")
+            stopSelf()
+            return
+        }
+        val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        if (adapter == null || !adapter.isEnabled) {
+            WalkState.log("블루투스를 켠 뒤 다시 시작해 주세요.")
+            stopSelf()
+            return
+        }
+
+        startAsForeground()
+
+        // 소리는 AppViewModel 이 Music(SynthMusicEngine)으로 낸다. 서비스는 BLE 수신·업로드와 프로세스 유지를 맡는다.
+
+        val repo = BleSensorRepository(
+            scanner = BleScanner(adapter),
+            registry = SensorRegistry.default(),
+            onDiagnostic = { WalkState.log(it) },
+        )
+
+        val prefs = getSharedPreferences("soundwalk", Context.MODE_PRIVATE)
+        val senderId = prefs.getString("sender_uuid", null)
+            ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("sender_uuid", it).apply() }
+        val uploader = SnapshotUploader(
+            api = ApiClient.api, registry = SensorRegistry.default(), senderId = senderId,
+            enabled = { prefs.getBoolean("upload", false) },
+            log = { WalkState.log(it) }, onPending = { WalkState.setUploadPending(it) },
+        )
+
+        WalkState.setRunning(true)
+        WalkState.log("BLE 스캔을 시작했습니다.")
+        job = scope.launch {
+            repo.snapshots()
+                .catch { WalkState.log("오류: ${it.message}"); stopWalk() }
+                .collect { snap ->
+                    WalkState.setSnapshot(snap)
+                    uploader.onSnapshot(snap)
+                    // TODO: 전처리(이현지) 결과를 music.updateParams(...) 로 전달
+                }
+        }
+    }
+
+    private fun stopWalk() {
+        job?.cancel()
+        job = null
+        engine?.stop()
+        engine = null
+        WalkState.setRunning(false)
+        WalkState.setSnapshot(null)
+        WalkState.log("스캔을 중지했습니다.")
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        WalkState.setRunning(false)
+        super.onDestroy()
+    }
+
+    private fun hasPermission(permission: String) =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun startAsForeground() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "캠퍼스 사운드워크", NotificationManager.IMPORTANCE_LOW)
+        )
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, WalkService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_walk)
+            .setContentTitle("캠퍼스 사운드워크")
+            .setContentText("화면이 꺼져도 BLE 센서를 계속 듣고 있어요.")
+            .setContentIntent(open)
+            .addAction(0, "중지", stop)
+            .setOngoing(true)
+            .build()
+        var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        if (hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        }
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
+    }
+
+    companion object {
+        const val ACTION_STOP = "com.team8.soundwalk.action.STOP"
+        private const val CHANNEL_ID = "walk"
+        private const val NOTIFICATION_ID = 1
+
+        fun start(context: Context) =
+            ContextCompat.startForegroundService(context, Intent(context, WalkService::class.java))
+
+        fun stop(context: Context) =
+            context.startService(Intent(context, WalkService::class.java).setAction(ACTION_STOP))
+    }
+}
