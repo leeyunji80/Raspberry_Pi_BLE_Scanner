@@ -15,6 +15,8 @@ data class SensorReading(
     /** 센서가 기록한 측정 시각(epoch ms). 원본 단위는 확인 필요([추정] epoch 초를 ms 로 변환). */
     val measuredAtMs: Long,
     val source: Source,
+    /** BLE 로 받았을 때 폰에서 보이는 센서 주소(업로드의 mac). 서버 값이면 null */
+    val mac: String? = null,
 )
 
 /** 센서 한 대의 위치/식별 정보. */

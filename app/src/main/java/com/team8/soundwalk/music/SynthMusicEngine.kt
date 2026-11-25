@@ -6,36 +6,83 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
-import com.team8.soundwalk.mock.Campus
-import com.team8.soundwalk.mock.MockSensor
 import kotlin.concurrent.thread
 
-/** 센서 값 → 0..1 음악 변수. 이름은 [SynthCore] 가 읽는 것과 같다. */
+/** 음악에 들어가는 현재 구역의 측정·파생 값(6.6절 "음악 생성 모듈에 들어가는 변수"). 모르면 null. */
+data class MusicInput(
+    /** 보정한 현재 구역 온도(℃) */
+    val tempC: Float?,
+    /** CO2 또는 eCO2(ppm) */
+    val co2: Int?,
+    /** 현재 구역 온도 - 캠퍼스 평균(℃) */
+    val diffC: Float?,
+    /** 최근 1시간 온도 변화(℃) */
+    val d1hTemp: Float?,
+    /** 최근 1시간 CO2 변화(ppm) */
+    val d1hCo2: Int?,
+    /** 온도 순위(1 = 가장 따뜻함) */
+    val rank: Int,
+    val sensorCount: Int,
+    /** 오늘 일교차(℃) */
+    val dailyRange: Float?,
+    /** 오래된 데이터(fresh=false 또는 1시간 초과) */
+    val stale: Boolean,
+    /** 걷는 속도(m/s). 위치를 못 얻으면 null → 장르 중간 BPM */
+    val speedMps: Float?,
+    /** 0~23 */
+    val hour: Int,
+)
+
+/** 측정값 → 0..1 음악 변수(DP-5). 수치는 안전 기준이 아니라 13주차 실측 후 튜닝할 초기 음악 설계값이다. */
 object MusicParams {
     private fun c(v: Float) = v.coerceIn(0f, 1f)
 
-    fun of(s: MockSensor, campus: Campus, tempo: Float = 0.5f): Map<String, Float> = mapOf(
-        "temp" to c((s.temp - 3f) / 18f),
-        "diff" to c(0.5f + (s.temp - campus.average) / 8f),
-        "trend" to c(0.5f + s.d1h / 2f),
-        "rank" to if (campus.sensors.size > 1) c(1f - (campus.rank(s.id) - 1f) / (campus.sensors.size - 1f)) else 0.5f,
-        "hum" to if (s.hum >= 0) c(s.hum / 100f) else 0.5f,
-        "stale" to if (!s.usable) 1f else c(s.staleHours / 6f),
-        "tempo" to c(tempo),
-    )
-
-    /** 여러 센서의 변수를 level 로 가중 평균한다. level 이 모두 0 이면 캠퍼스 평균에 가까운 값. */
-    fun blend(parts: List<Pair<Map<String, Float>, Float>>): Map<String, Float> {
-        val total = parts.sumOf { it.second.toDouble() }.toFloat()
-        if (parts.isEmpty() || total < 0.01f) return parts.firstOrNull()?.first ?: emptyMap()
-        val keys = parts.flatMap { it.first.keys }.toSet()
-        return keys.associateWith { k -> parts.sumOf { (m, w) -> ((m[k] ?: 0.5f) * w).toDouble() }.toFloat() / total }
+    /** ±0.5℃ 기준 3단계: 0=낮음/하행, 0.5=중립/유지, 1=높음/상행 */
+    fun threeLevel(v: Float?, threshold: Float = 0.5f): Float = when {
+        v == null -> 0.5f
+        v > threshold -> 1f
+        v < -threshold -> 0f
+        else -> 0.5f
     }
+
+    /** 온도 순위를 상·중·하 3단계로(SG-6). 1 이 가장 따뜻하다. */
+    fun rankTier(rank: Int, count: Int): Float {
+        if (count <= 1) return 0.5f
+        val pos = (rank - 1).toFloat() / (count - 1) // 0 = 1위
+        return when {
+            pos < 1f / 3 -> 1f
+            pos < 2f / 3 -> 0.5f
+            else -> 0f
+        }
+    }
+
+    /** 시간대(SG-13): 아침 05~11, 낮 11~18, 저녁 18~22, 밤 22~05 */
+    fun timeOfDay(hour: Int): Float = when (hour) {
+        in 5 until 11 -> 0f
+        in 11 until 18 -> 1f / 3
+        in 18 until 22 -> 2f / 3
+        else -> 1f
+    }
+
+    fun of(i: MusicInput): Map<String, Float> = mapOf(
+        "temp" to (i.tempC?.let { c(it / 30f) } ?: 0.5f),
+        "diff" to threeLevel(i.diffC),
+        "trend" to threeLevel(i.d1hTemp),
+        "co2" to (i.co2?.let { c((it - 400f) / 1600f) } ?: 0.3f),
+        // CO2 변화는 부호만 쓴다(SG-7). 측정 잡음을 피하려고 ±20ppm 안은 유지로 본다.
+        "co2trend" to threeLevel(i.d1hCo2?.toFloat(), 20f),
+        "rank" to rankTier(i.rank, i.sensorCount),
+        "range" to (i.dailyRange?.let { c(it / 15f) } ?: 0.5f),
+        "tempo" to (i.speedMps?.let { c(it / 2f) } ?: 0.5f),
+        "tod" to timeOfDay(i.hour),
+        "stale" to if (i.stale) 1f else 0f,
+    )
 }
 
 /**
- * [SynthCore] 를 AudioTrack 으로 실시간 재생하는 엔진. 다른 구현(박종은 님 모듈)으로 바꿀 때는 [MusicEngine] 만 지키면 된다.
- * 전화 등으로 오디오 포커스를 잃으면 소리를 멈췄다가 돌려받으면 이어 간다(EX-13).
+ * [SynthCore] 를 AudioTrack(22,050Hz mono PCM)으로 실시간 재생하는 엔진.
+ * 전화·다른 앱 때문에 오디오 포커스를 잃으면 [onFocusLost] 를 불러 앱이 일시정지하게 한다.
+ * 포커스가 돌아와도 자동으로 다시 재생하지 않는다(사용자가 재개 버튼을 눌러야 한다).
  */
 class SynthMusicEngine(private val context: Context) : MusicEngine {
     private val core = SynthCore(SAMPLE_RATE)
@@ -44,8 +91,12 @@ class SynthMusicEngine(private val context: Context) : MusicEngine {
     @Volatile private var running = false
     private var focus: AudioFocusRequest? = null
 
+    /** 오디오 포커스를 잃었을 때 부른다(메인 스레드가 아닐 수 있다). */
+    @Volatile var onFocusLost: (() -> Unit)? = null
+
     val isRunning get() = running
     val genre get() = core.genre
+    val bpm get() = core.bpm()
 
     override fun start(genre: String) {
         core.genre = genre
@@ -54,7 +105,12 @@ class SynthMusicEngine(private val context: Context) : MusicEngine {
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(ATTRS)
             .setOnAudioFocusChangeListener { change ->
-                core.muted = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    core.muted = true
+                    onFocusLost?.invoke()
+                } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                    core.volume *= 0.5f
+                }
             }.build()
         am.requestAudioFocus(focus!!)
 
@@ -66,6 +122,7 @@ class SynthMusicEngine(private val context: Context) : MusicEngine {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         track = t
+        core.muted = false
         running = true
         t.play()
         worker = thread(name = "synth", isDaemon = true) {
@@ -89,12 +146,15 @@ class SynthMusicEngine(private val context: Context) : MusicEngine {
         focus?.let { (context.getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(it) }
         focus = null
         core.levels = emptyMap()
+        core.hold = 0f
     }
 
     override fun updateLevels(levels: Map<String, Float>) { core.levels = levels }
     override fun updateParams(params: Map<String, Float>) { core.params = params }
     fun setVolume(percent: Int) { core.volume = (percent / 100f).coerceIn(0f, 1f) }
     fun setGenre(genre: String) { core.genre = genre }
+    /** 센서가 끊겨도 유지할 크기(QR-01). 0 이면 센서가 안 들릴 때 무음. */
+    fun setHold(level: Float) { core.hold = level }
 
     private companion object {
         const val SAMPLE_RATE = 22050

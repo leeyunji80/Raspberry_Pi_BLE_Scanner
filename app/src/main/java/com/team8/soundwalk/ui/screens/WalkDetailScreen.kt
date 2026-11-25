@@ -110,7 +110,8 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                 if (w.sensorIds.size > 1) item {
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
                         Fact("가장 따뜻한 곳", campus.sensor(campus.walkWarm(w)).name, fmtTemp(campus.walkTemp(w, campus.walkWarm(w))))
-                        Fact("가장 추운 곳", campus.sensor(campus.walkCold(w)).name, fmtTemp(campus.walkTemp(w, campus.walkCold(w))))
+                        // 값이 정상인 센서가 하나뿐이면 따뜻한 곳과 추운 곳이 같으므로 한 번만 보여 준다.
+                        if (campus.walkCold(w) != campus.walkWarm(w)) Fact("가장 추운 곳", campus.sensor(campus.walkCold(w)).name, fmtTemp(campus.walkTemp(w, campus.walkCold(w))))
                     }
                 }
                 item { SectionTitle("걸은 길", Modifier.padding(top = 12.dp)) }
@@ -120,6 +121,7 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                     }
                 }
                 item { SectionTitle("지나간 센서", Modifier.padding(top = 16.dp)) }
+                if (w.sensorIds.isEmpty()) item { Text("기록 없음", color = Sw.Text2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
                 w.sensorIds.forEachIndexed { i, sid ->
                     item(key = "s$sid$i") {
                         val s = campus.sensor(sid)
@@ -130,7 +132,12 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                             Text("${i + 1}", fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.widthIn(min = 28.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(s.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text(s.humText ?: "습도 값 없음", color = Sw.Text2, fontSize = 12.sp)
+                                // 통과 당시 CO2/eCO2 와 종류, 통과 시각(WD-5). 오픈소스 센서는 습도를 더한다.
+                                val pass = w.passes.getOrNull(i)
+                                val co2 = pass?.co2?.let { if (pass.co2Kind == "eCO2") "eCO₂ ${it}ppm(추정)" else "CO₂ ${it}ppm" }
+                                val at = pass?.atMs?.let { java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { t -> "%02d:%02d 통과".format(t.hour, t.minute) } }
+                                val hum = pass?.humidity?.let { "습도 ${it.toInt()}%" }
+                                Text(listOfNotNull(co2, hum, at).joinToString("  ·  ").ifEmpty { "기록된 값 없음" }, color = Sw.Text2, fontSize = 12.sp)
                             }
                             Text(if (s.bad) "–" else fmtTemp(campus.walkTemp(w, sid)), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                         }

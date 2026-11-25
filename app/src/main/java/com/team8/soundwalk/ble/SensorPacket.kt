@@ -15,6 +15,48 @@ import java.nio.ByteOrder
  * | 7 | 2 | eCO2         uint16 (ppm) |
  * | 9 | 4 | timestamp    uint32 (센서 시각, [추정] epoch 초) |
  */
+/**
+ * 연구실 센서(sensor 01~34, opensrc 5대 제외)의 8바이트 패킷. Little-Endian, **CO2 가 먼저**.
+ * co2 uint16(ppm) + 기온×100 int16 + timestamp uint32. 습도·AQI·TVOC 는 없다.
+ */
+data class LabPacket(val co2Ppm: Int, val temperatureC: Float, val timestampRaw: Long, val hasTimestamp: Boolean = true) {
+    companion object {
+        /** 명세의 길이(CO2 + 기온 + 시각). */
+        const val LENGTH = 8
+        /**
+         * 2026-11-25 현장 시험에서 연구실 센서가 **4바이트**(CO2 + 기온, 시각 없음)로 광고하는 것이 확인됐다.
+         * 앞 4바이트의 순서는 8바이트 명세와 같다고 보고, 시각이 없으면 수신 시각을 쓴다.
+         */
+        const val SHORT_LENGTH = 4
+
+        fun lengthOk(size: Int) = size == SHORT_LENGTH || size >= LENGTH
+
+        fun parse(bytes: ByteArray?): LabPacket? {
+            if (bytes == null || !lengthOk(bytes.size)) return null
+            val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val co2 = b.short.toInt() and 0xFFFF
+            val temp = b.short.toInt() / 100f
+            val has = bytes.size >= LENGTH
+            val ts = if (has) b.int.toLong() and 0xFFFFFFFFL else 0L
+            return LabPacket(co2, temp, ts, has)
+        }
+
+        /** 기온이 먼저인 순서(기온×100 int16, CO2 uint16)로 읽는다. 기본 순서가 말이 안 될 때만 쓰는 대안. */
+        fun parseTempFirst(bytes: ByteArray?): LabPacket? {
+            if (bytes == null || !lengthOk(bytes.size)) return null
+            val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val temp = b.short.toInt() / 100f
+            val co2 = b.short.toInt() and 0xFFFF
+            val has = bytes.size >= LENGTH
+            val ts = if (has) b.int.toLong() and 0xFFFFFFFFL else 0L
+            return LabPacket(co2, temp, ts, has)
+        }
+
+        /** 사람이 보기에 말이 되는 값인지(대기 CO2 200~20000ppm, 기온 -40~85℃). */
+        fun plausible(p: LabPacket) = p.co2Ppm in 200..20000 && p.temperatureC in -40f..85f
+    }
+}
+
 data class SensorPacket(
     val temperatureC: Float,
     val humidityPercent: Float,

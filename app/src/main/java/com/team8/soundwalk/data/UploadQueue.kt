@@ -16,15 +16,17 @@ data class UploadItem(
 enum class SendResult { OK, RETRY, DROP }
 
 /**
- * 업로드 큐(FR-UP-02, FR-UP-05).
- *  - 같은 센서는 [minIntervalMs](60초)에 1건 이하, 같은 측정값은 다시 보내지 않는다.
- *  - 실패(RETRY)하면 큐에 두고 5초→10초→20초…(최대 5분) 뒤에 다시 시도한다.
- *  - 400 같은 DROP 은 재시도하지 않고 버린다. 큐는 최대 [maxSize] 건, 넘으면 가장 오래된 것부터 버린다.
+ * 업로드 큐(SV-1, SV-3, QR-02).
+ *  - 같은 센서는 [minIntervalMs](초기 10초)에 1건 이하, 같은 측정값은 다시 보내지 않는다.
+ *  - 연결 실패·5xx·시간 초과(RETRY)면 2초, 4초 뒤 두 번 다시 시도한다. 그래도 실패하면 대기열에 두고
+ *    [recoveryMs](30초)마다 연결이 돌아왔는지 확인해 오래된 순으로 보낸다.
+ *  - 400(DROP)은 요청 오류라 재시도하지 않고 버린다. 대기열은 최대 [maxSize] 건, 넘으면 가장 오래된 것부터 버린다.
  */
 class UploadQueue(
     private val clock: () -> Long = System::currentTimeMillis,
-    private val minIntervalMs: Long = 60_000L,
+    private val minIntervalMs: Long = 10_000L,
     private val maxSize: Int = 100,
+    private val recoveryMs: Long = 30_000L,
     private val send: suspend (UploadItem) -> SendResult,
 ) {
     private val queue = ArrayDeque<UploadItem>()
@@ -34,6 +36,9 @@ class UploadQueue(
     private var nextAttemptAt = 0L
 
     val pending: Int get() = synchronized(queue) { queue.size }
+
+    /** 두 번 재시도해도 실패해 연결 회복을 기다리는 중인지(QR-02 "오프라인" 표시) */
+    val offline: Boolean get() = failures > 2
 
     /** 큐에 넣는다. 보낼 수 없는 값이면 false. */
     fun offer(item: UploadItem): Boolean = synchronized(queue) {
@@ -59,7 +64,7 @@ class UploadQueue(
                 SendResult.DROP -> synchronized(queue) { queue.removeFirstOrNull() }
                 SendResult.RETRY -> {
                     failures++
-                    nextAttemptAt = clock() + minOf(300_000L, 5_000L shl minOf(failures - 1, 6))
+                    nextAttemptAt = clock() + when (failures) { 1 -> 2_000L; 2 -> 4_000L; else -> recoveryMs }
                     break
                 }
             }

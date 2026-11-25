@@ -84,9 +84,10 @@ private val typography = Typography(
 )
 
 @Composable
+/** [largeText] 이면 시스템 글꼴 배율에 앱 글자를 1.125배 더한다(ST-4). */
 fun SoundwalkTheme(largeText: Boolean = false, content: @Composable () -> Unit) {
     val base = LocalDensity.current
-    val density = Density(base.density, base.fontScale * if (largeText) 1.2f else 1f)
+    val density = Density(base.density, base.fontScale * if (largeText) 1.125f else 1f)
     CompositionLocalProvider(LocalDensity provides density) {
         MaterialTheme(colorScheme = scheme, typography = typography, content = content)
     }

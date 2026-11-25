@@ -22,11 +22,14 @@ class ProximityTracker(
     private val fadeMs: Long = 4_000,
     private val switchMarginDb: Float = 6f,
 ) {
+    /** 처음 목록(opensrc 5대) + 광고로 새로 들린 센서(연구실 센서 등) */
+    private val ids = LinkedHashSet(sensorIds)
     private val lastSeen = HashMap<String, Long>()
     private val readings = HashMap<String, SensorReading>()
     private var nearest: String? = null
 
     fun onAdvertisement(sensorId: String, rssi: Int, reading: SensorReading, nowMs: Long) {
+        ids += sensorId
         filter.update(sensorId, rssi)
         lastSeen[sensorId] = nowMs
         onReading(reading, allowEqual = true)
@@ -52,7 +55,7 @@ class ProximityTracker(
     }
 
     fun snapshot(nowMs: Long): WalkSnapshot {
-        val states = sensorIds.map { id ->
+        val states = ids.map { id ->
             val reading = readings[id]
             val seen = lastSeen[id]
             SensorState(

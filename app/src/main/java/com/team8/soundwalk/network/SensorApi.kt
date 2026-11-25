@@ -30,7 +30,7 @@ data class SensingResponse(val status: String?, val message: String?, val id: Lo
 
 data class HistoryRow(val timestamp: Double?, val temp: Double?, val co2: Int?, val mode: String?)
 
-/** API-3 응답. 앱은 `next_cursor` 를 따라가지 않는다(한 페이지만). */
+/** API-3 응답. 다음 페이지가 있으면 `next_cursor` 에 값이 온다. */
 data class HistoryResponse(
     val count: Int?,
     val rows: List<HistoryRow>?,
@@ -51,20 +51,23 @@ interface SensorApi {
         @Query("mode") mode: String,
         @Query("temp") temp: Float,
         @Query("co2") co2: Int,
-        @Query("time") time: Double,
+        /** unix 초. 지수 표기(1.79E9)로 잘리지 않도록 문자열로 보낸다. */
+        @Query("time") time: String,
         @Query("rssi") rssi: Int?,
     ): Response<SensingResponse>
 
     /**
-     * 과거 값. 서버 부하 때문에 **어제~오늘 범위·한 페이지**로만 호출한다([HistoryRepository] 가 범위를 강제한다).
+     * 과거 값(API-03). 센서 1대·최대 7일·한 번에 최대 5,000행. 다음 페이지는 [cursor] 로 이어 받는다.
+     * 호출 횟수·간격·캐시는 [com.team8.soundwalk.data.HistoryRepository] 가 관리한다(SV-4).
      */
     @GET("sensor/api/history")
     suspend fun history(
         @Header("X-API-Key") apiKey: String,
         @Query("sensor") sensor: String,
-        @Query("start") start: Double,
-        @Query("end") end: Double,
+        @Query("start") start: Long,
+        @Query("end") end: Long,
         @Query("limit") limit: Int,
+        @Query("cursor") cursor: String? = null,
     ): Response<HistoryResponse>
 }
 

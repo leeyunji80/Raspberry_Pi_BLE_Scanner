@@ -94,11 +94,11 @@ class UploadQueueTest {
     private var now = 1_000_000L
     private fun item(sensor: String, key: String) = UploadItem("mac", sensor, "me", 10f, 600, 1.0, -70, key)
 
-    @Test fun `같은 센서는 60초에 1건만`() {
+    @Test fun `같은 센서는 10초에 1건만`() {
         val q = UploadQueue({ now }) { SendResult.OK }
         assertTrue(q.offer(item("sensor 07", "a")))
         assertFalse(q.offer(item("sensor 07", "b")))
-        now += 61_000
+        now += 11_000
         assertTrue(q.offer(item("sensor 07", "c")))
         assertTrue(q.offer(item("sensor 15", "d")))
     }
@@ -138,71 +138,122 @@ class UploadQueueTest {
     }
 }
 
+/** Room 대신 쓰는 메모리 DAO */
+private class FakeHistoryDao : com.team8.soundwalk.data.local.HistoryDao {
+    val points = LinkedHashMap<Pair<String, Long>, com.team8.soundwalk.data.local.HistoryPointEntity>()
+    val ranges = ArrayList<com.team8.soundwalk.data.local.HistoryRangeEntity>()
+    override suspend fun insertPoints(p: List<com.team8.soundwalk.data.local.HistoryPointEntity>) { p.forEach { points[it.sensor to it.bucketSec] = it } }
+    override suspend fun insertRange(r: com.team8.soundwalk.data.local.HistoryRangeEntity) { ranges += r }
+    override suspend fun ranges(sensor: String) = ranges.filter { it.sensor == sensor }.sortedBy { it.startSec }
+    override suspend fun points(sensor: String, fromSec: Long, toSec: Long) =
+        points.values.filter { it.sensor == sensor && it.bucketSec >= fromSec && it.bucketSec < toSec }.sortedBy { it.bucketSec }
+    override suspend fun cachedSensors() = ranges.map { it.sensor }.distinct()
+    override suspend fun prunePoints(beforeSec: Long) { points.entries.removeIf { it.value.bucketSec < beforeSec } }
+    override suspend fun pruneRanges(beforeSec: Long) { ranges.removeIf { it.endSec < beforeSec } }
+}
+
 class HistoryRepositoryTest {
-    private class FakeApi(val onCall: (String, Double, Double, Int) -> Response<HistoryResponse>) : SensorApi {
-        val calls = ArrayList<Triple<Double, Double, Int>>()
+    private class Call(val start: Double, val end: Double, val limit: Int, val cursor: String?)
+
+    private class FakeApi(val onCall: (Call) -> Response<HistoryResponse>) : SensorApi {
+        val calls = ArrayList<Call>()
         override suspend fun map(): List<MapItem> = emptyList()
-        override suspend fun sensing(mac: String, sensor: String, sender: String, mode: String, temp: Float, co2: Int, time: Double, rssi: Int?): Response<SensingResponse> =
+        override suspend fun sensing(mac: String, sensor: String, sender: String, mode: String, temp: Float, co2: Int, time: String, rssi: Int?): Response<SensingResponse> =
             throw UnsupportedOperationException()
-        override suspend fun history(apiKey: String, sensor: String, start: Double, end: Double, limit: Int): Response<HistoryResponse> {
-            calls += Triple(start, end, limit)
-            return onCall(sensor, start, end, limit)
+        override suspend fun history(apiKey: String, sensor: String, start: Long, end: Long, limit: Int, cursor: String?): Response<HistoryResponse> {
+            val c = Call(start.toDouble(), end.toDouble(), limit, cursor)
+            calls += c
+            return onCall(c)
         }
     }
 
-    private fun ok(vararg temps: Double) = Response.success(HistoryResponse(temps.size, temps.map { HistoryRow(0.0, it, 600, "direct") }, null))
+    private val day = 24 * 3600L
+    private var now = 1_800_000_000_000L
+    private val nowSec get() = now / 1000
+
+    private fun rows(vararg pairs: Pair<Long, Double>) =
+        pairs.map { (ts, t) -> HistoryRow(ts.toDouble(), t, 600, "direct") }
 
     @Test fun `키가 없으면 호출하지 않는다`() = runBlocking {
-        val api = FakeApi { _, _, _, _ -> ok(10.0) }
-        assertNull(HistoryRepository(api, "").trend("sensor 07"))
+        val api = FakeApi { Response.success(HistoryResponse(0, emptyList(), null)) }
+        assertFalse(HistoryRepository(api, "", FakeHistoryDao()).ensure("sensor 07"))
         assertTrue(api.calls.isEmpty())
     }
 
-    @Test fun `구간은 짧고 12시간 이내이며 행 수는 제한된다`() = runBlocking {
-        var now = 1_800_000_000_000L
-        val api = FakeApi { _, _, _, _ -> ok(10.0, 12.0) }
-        val repo = HistoryRepository(api, "key", { now }, { now += it })
-        val t = repo.trend("sensor 07")
-        assertNotNull(t)
-        assertEquals(6, api.calls.size)
-        api.calls.forEach { (s, e, l) ->
-            assertTrue(e - s <= 181)
-            assertTrue(l <= 30)
-            assertTrue(now / 1000.0 - s <= 12 * 3600 + 400)
-        }
+    @Test fun `처음에는 어제 같은 시각 앞뒤 15분과 오늘 구간만 받는다(7일을 받지 않는다)`() = runBlocking {
+        val api = FakeApi { Response.success(HistoryResponse(1, rows(nowSec - 60 to 12.0), null)) }
+        val dao = FakeHistoryDao()
+        val repo = HistoryRepository(api, "key", dao, { now }, { now += it })
+        assertTrue(repo.ensure("sensor 07"))
+        assertEquals(2, api.calls.size)
+        // 모든 요청이 어제·오늘(48시간) 안이다.
+        api.calls.forEach { assertTrue("start=${it.start}", nowSec - it.start.toLong() <= 2 * day) }
+        // ① 어제 같은 시각 ±15분
+        assertEquals((nowSec - day - 900).toDouble(), api.calls[0].start, 5.0)
+        assertEquals(1800.0, api.calls[0].end - api.calls[0].start, 5.0)
+        // ② 오늘 구간은 지금에서 끝나고 하루를 넘지 않는다
+        assertEquals(nowSec.toDouble(), api.calls[1].end, 5.0)
+        assertTrue(api.calls[1].end - api.calls[1].start <= day)
     }
 
-    @Test fun `같은 센서는 캐시를 쓰고 요청 간격을 둔다`() = runBlocking {
-        var now = 1_800_000_000_000L
-        var waited = 0L
-        val api = FakeApi { _, _, _, _ -> ok(10.0, 11.0) }
-        val repo = HistoryRepository(api, "key", { now }, { waited += it; now += it })
-        repo.trend("sensor 07")
+    @Test fun `다음 페이지는 이어 받되 3페이지에서 멈춘다`() = runBlocking {
+        val api = FakeApi { c -> Response.success(HistoryResponse(1, rows(nowSec - 60 to 12.0), "more")) }
+        val repo = HistoryRepository(api, "key", FakeHistoryDao(), { now }, { now += it })
+        repo.ensure("sensor 07")
+        assertEquals(2 * HistoryRepository.MAX_PAGES, api.calls.size)
+        assertEquals(3, HistoryRepository.MAX_PAGES)
+    }
+
+    @Test fun `받은 기간은 다시 부르지 않고 빠진 구간만 받는다`() = runBlocking {
+        val api = FakeApi { Response.success(HistoryResponse(0, emptyList(), null)) }
+        val repo = HistoryRepository(api, "key", FakeHistoryDao(), { now }, { now += it })
+        repo.ensure("sensor 07")
         val first = api.calls.size
-        repo.trend("sensor 07")
+        repo.ensure("sensor 07") // 바로 다시: 호출 없음
         assertEquals(first, api.calls.size)
-        assertTrue(waited >= (first - 1) * HistoryRepository.MIN_GAP_MS)
+        now += 3600_000 // 1시간 뒤: 어제·오늘 각각 새로 생긴 1시간 남짓만
+        repo.ensure("sensor 07")
+        assertEquals(first + 2, api.calls.size)
+        api.calls.takeLast(2).forEach { c -> assertTrue("${c.end - c.start}", c.end - c.start in 1700.0..4000.0) }
     }
 
-    @Test fun `429 가 오면 한동안 모두 멈춘다`() = runBlocking {
-        var now = 1_800_000_000_000L
-        val api = FakeApi { _, _, _, _ -> Response.error(429, "".toResponseBody()) }
-        val repo = HistoryRepository(api, "key", { now }, { now += it })
-        assertNull(repo.trend("sensor 07"))
-        val n = api.calls.size
-        assertEquals(1, n)
-        assertNull(repo.trend("sensor 15"))
-        assertEquals(n, api.calls.size)
+    @Test fun `요청 사이에 간격을 둔다`() = runBlocking {
+        var waited = 0L
+        val api = FakeApi { c -> Response.success(HistoryResponse(0, emptyList(), if (c.cursor == null) "a" else null)) }
+        val repo = HistoryRepository(api, "key", FakeHistoryDao(), { now }, { waited += it; now += it })
+        repo.ensure("sensor 07")
+        assertTrue(waited >= HistoryRepository.MIN_GAP_MS)
     }
 
-    @Test fun `최근 1시간 변화를 계산한다`() = runBlocking {
-        var now = 1_800_000_000_000L
-        val base = now / 1000.0
-        val api = FakeApi { _, s, _, _ ->
-            val hoursAgo = Math.round((base - s) / 3600.0)
-            ok(if (hoursAgo == 0L) 12.0 else if (hoursAgo == 1L) 10.0 else 8.0)
+    @Test fun `429 면 Retry-After 만큼 기다렸다가 다시 요청한다`() = runBlocking {
+        var waited = 0L
+        var n = 0
+        val api = FakeApi {
+            if (n++ == 0) Response.error<HistoryResponse>(
+                "".toResponseBody(),
+                okhttp3.Response.Builder()
+                    .code(429).message("x").protocol(okhttp3.Protocol.HTTP_1_1).header("Retry-After", "7")
+                    .request(okhttp3.Request.Builder().url("http://localhost/").build()).build(),
+            ) else Response.success(HistoryResponse(0, emptyList(), null))
         }
-        val t = HistoryRepository(api, "key", { now }, { now += it }).trend("sensor 07")!!
-        assertEquals(2f, t.d1h!!, 0.2f)
+        val repo = HistoryRepository(api, "key", FakeHistoryDao(), { now }, { waited += it; now += it })
+        assertTrue(repo.ensure("sensor 07"))
+        // 어제 구간: 429 → 다시 요청(2회), 오늘 구간: 1회
+        assertEquals(3, api.calls.size)
+        assertTrue(waited >= 7000)
+    }
+
+    @Test fun `캐시로 1시간 변화와 일교차와 어제 같은 시각을 계산한다`() = runBlocking {
+        val dao = FakeHistoryDao()
+        val b = { sec: Long -> (sec / 300) * 300 }
+        dao.insertPoints(listOf(
+            com.team8.soundwalk.data.local.HistoryPointEntity("sensor 07", b(nowSec - 60), 12f, 700),
+            com.team8.soundwalk.data.local.HistoryPointEntity("sensor 07", b(nowSec - 3600), 10f, 600),
+            com.team8.soundwalk.data.local.HistoryPointEntity("sensor 07", b(nowSec - day), 8f, 500),
+        ))
+        val st = HistoryRepository(FakeApi { throw IllegalStateException() }, "key", dao, { now }).stats("sensor 07")
+        assertEquals(2f, st.d1hTemp!!, 0.01f)
+        assertEquals(100, st.d1hCo2)
+        assertEquals(8f, st.yesterdayTemp!!, 0.01f)
     }
 }

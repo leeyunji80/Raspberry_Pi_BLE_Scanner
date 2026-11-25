@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -35,7 +36,12 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -47,15 +53,19 @@ import com.team8.soundwalk.ui.theme.Sw
 /** 장르·필터 칩. 선택되면 흰 바탕에 검은 글씨. */
 @Composable
 fun SwChip(text: String, selected: Boolean = false, icon: ImageVector? = null, onClick: () -> Unit) {
+    val chosen = selected
     val bg = if (selected) Color.White else Sw.Surface2
     val fg = if (selected) Sw.Ink else Sw.Text
-    Surface(
-        color = bg, shape = CircleShape, onClick = onClick,
-        modifier = Modifier.height(36.dp).semantics { role = Role.Button },
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(15.dp))
-            Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    // 눈에 보이는 크기는 36dp 지만 터치 영역은 48dp 이상으로 둔다(FR-UI-04).
+    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            color = bg, shape = CircleShape, onClick = onClick,
+            modifier = Modifier.height(36.dp).semantics { role = Role.Button; this.selected = chosen },
+        ) {
+            Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(15.dp))
+                Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -68,7 +78,7 @@ fun Meta(items: List<String?>, modifier: Modifier = Modifier, color: Color = Sw.
 
 @Composable
 fun SwIconButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = Sw.Text, size: Dp = 24.dp) {
-    IconButton(onClick = onClick, modifier = modifier.size(44.dp)) {
+    IconButton(onClick = onClick, modifier = modifier.size(48.dp)) {
         Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(size))
     }
 }
@@ -77,13 +87,13 @@ fun SwIconButton(icon: ImageVector, description: String, onClick: () -> Unit, mo
 fun PageHead(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         SwIconButton(Icons.Filled.ChevronLeft, "뒤로", onBack, size = 28.dp)
-        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f).padding(end = 44.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f).padding(end = 44.dp).semantics { heading() }, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = MaterialTheme.typography.titleLarge, modifier = modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+    Text(text, style = MaterialTheme.typography.titleLarge, modifier = modifier.padding(horizontal = 20.dp, vertical = 8.dp).semantics { heading() })
 }
 
 @Composable
@@ -130,7 +140,10 @@ fun RoundButton(icon: ImageVector, description: String, onClick: () -> Unit, mod
 /** 가는 진행/크기 막대. */
 @Composable
 fun LevelBar(progress: Float, modifier: Modifier = Modifier, color: Color = Sw.Accent, track: Color = Sw.Surface3, height: Dp = 4.dp) {
-    Box(modifier.height(height).clip(CircleShape).background(track)) {
+    Box(
+        modifier.height(height).clip(CircleShape).background(track)
+            .semantics { progressBarRangeInfo = ProgressBarRangeInfo(progress.coerceIn(0f, 1f), 0f..1f); stateDescription = "${(progress.coerceIn(0f, 1f) * 100).toInt()}퍼센트" },
+    ) {
         Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(height).clip(CircleShape).background(color))
     }
 }

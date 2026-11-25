@@ -113,7 +113,7 @@ fun RecordsScreen(vm: AppViewModel) {
                     }
                 }
             }
-            if (groups.isEmpty()) item { Text("여기에 맞는 걷기가 없어요", color = Sw.Text2, modifier = Modifier.padding(20.dp)) }
+            if (groups.isEmpty()) item { Text(if (vm.walks.isEmpty()) "아직 걷기가 없어요. 홈에서 걷기를 시작하면 여기에 기록돼요" else "여기에 맞는 걷기가 없어요", color = Sw.Text2, modifier = Modifier.padding(20.dp)) }
             groups.forEach { (date, list) ->
                 item(key = "h$date") { Text(fmtDate(date), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Sw.Text2, modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp)) }
                 items(list, key = { it.id }) { WalkRow(vm, it) }

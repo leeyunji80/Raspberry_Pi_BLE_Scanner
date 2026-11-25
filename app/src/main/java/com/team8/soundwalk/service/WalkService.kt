@@ -48,6 +48,8 @@ class WalkService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> stopWalk()
+            // 알림의 "걷기 끝": 앱이 기록을 저장하고 서비스를 멈춘다(AC-3).
+            ACTION_END_WALK -> { WalkState.requestEnd(); stopWalk() }
             else -> startWalk()
         }
         return START_NOT_STICKY
@@ -64,11 +66,12 @@ class WalkService : Service() {
             return
         }
         val adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
-        if (adapter == null || !adapter.isEnabled) {
-            WalkState.log("블루투스를 켠 뒤 다시 시작해 주세요.")
+        if (adapter == null) {
+            WalkState.log("이 기기는 블루투스를 지원하지 않아요.")
             stopSelf()
             return
         }
+        if (!adapter.isEnabled) WalkState.log("블루투스가 꺼져 있어요. 켜면 자동으로 센서를 찾기 시작해요.")
 
         startAsForeground()
 
@@ -78,7 +81,11 @@ class WalkService : Service() {
             scanner = BleScanner(adapter),
             registry = SensorRegistry.default(),
             onDiagnostic = { WalkState.log(it) },
+            onCounts = { total, matched -> WalkState.setAdCounts(total, matched) },
+            lowPower = WalkState.paused,
+            injected = if (com.team8.soundwalk.BuildConfig.DEBUG) WalkState.debugAds else kotlinx.coroutines.flow.emptyFlow(),
         )
+        if (com.team8.soundwalk.BuildConfig.DEBUG) registerDebugReceiver()
 
         val prefs = getSharedPreferences("soundwalk", Context.MODE_PRIVATE)
         val senderId = prefs.getString("sender_uuid", null)
@@ -87,6 +94,7 @@ class WalkService : Service() {
             api = ApiClient.api, registry = SensorRegistry.default(), senderId = senderId,
             enabled = { prefs.getBoolean("upload", false) },
             log = { WalkState.log(it) }, onPending = { WalkState.setUploadPending(it) },
+            paused = { WalkState.paused.value }, onOffline = { WalkState.setOffline(it) },
         )
 
         WalkState.setRunning(true)
@@ -102,13 +110,41 @@ class WalkService : Service() {
         }
     }
 
+    private var debugReceiver: android.content.BroadcastReceiver? = null
+
+    /**
+     * 디버그 빌드 전용. 센서 없이 수신 → 화면 → 음악 경로를 점검한다.
+     * adb shell am broadcast -a com.team8.soundwalk.DEBUG_AD --es name opensrc1 --es mac 88:A2:9E:9B:5F:09 --ei rssi -65 --es hex "A4 04 ..."
+     */
+    private fun registerDebugReceiver() {
+        if (debugReceiver != null) return
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                i ?: return
+                val bytes = i.getStringExtra("hex")?.trim()?.split(" ")?.filter { it.isNotEmpty() }?.map { it.toInt(16).toByte() }?.toByteArray()
+                WalkState.debugAds.tryEmit(
+                    com.team8.soundwalk.ble.RawAdvertisement(
+                        name = i.getStringExtra("name"), mac = i.getStringExtra("mac"), rssi = i.getIntExtra("rssi", -65),
+                        serviceData = bytes, receivedAtMs = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
+        ContextCompat.registerReceiver(this, r, android.content.IntentFilter("com.team8.soundwalk.DEBUG_AD"), ContextCompat.RECEIVER_EXPORTED)
+        debugReceiver = r
+    }
+
     private fun stopWalk() {
+        debugReceiver?.let { runCatching { unregisterReceiver(it) } }
+        debugReceiver = null
         job?.cancel()
         job = null
         engine?.stop()
         engine = null
         WalkState.setRunning(false)
         WalkState.setSnapshot(null)
+        WalkState.setPaused(false)
+        WalkState.setOffline(false)
         WalkState.log("스캔을 중지했습니다.")
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -132,14 +168,14 @@ class WalkService : Service() {
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
         val stop = PendingIntent.getService(
-            this, 1, Intent(this, WalkService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
+            this, 1, Intent(this, WalkService::class.java).setAction(ACTION_END_WALK), PendingIntent.FLAG_IMMUTABLE
         )
         val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_walk)
             .setContentTitle("캠퍼스 사운드워크")
-            .setContentText("화면이 꺼져도 BLE 센서를 계속 듣고 있어요.")
+            .setContentText("화면을 꺼도 계속 들려요")
             .setContentIntent(open)
-            .addAction(0, "중지", stop)
+            .addAction(0, "걷기 끝", stop)
             .setOngoing(true)
             .build()
         var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
@@ -151,6 +187,7 @@ class WalkService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.team8.soundwalk.action.STOP"
+        const val ACTION_END_WALK = "com.team8.soundwalk.action.END_WALK"
         private const val CHANNEL_ID = "walk"
         private const val NOTIFICATION_ID = 1
 

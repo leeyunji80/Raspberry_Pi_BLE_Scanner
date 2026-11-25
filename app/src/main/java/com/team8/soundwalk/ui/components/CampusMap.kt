@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -43,10 +46,16 @@ fun CampusMap(
     path: List<String>? = null,
     me: Pair<Float, Float>? = null,
     onSelect: ((String) -> Unit)? = null,
+    /** 걷는 중 센서별 거리 기반 음량(0..1). 들리는 센서에 고리를 그려 강조한다. */
+    levels: Map<String, Float> = emptyMap(),
+    /** 내 위치(GPS)의 오차 반경(지도 그림 단위). 0 이면 그리지 않는다(MP-5). */
+    meRadius: Float = 0f,
 ) {
     val measurer = rememberTextMeasurer()
     Canvas(
-        modifier.fillMaxWidth().aspectRatio(MAP_W / MAP_H).pointerInput(campus, heard, path) {
+        modifier.fillMaxWidth().aspectRatio(MAP_W / MAP_H)
+            .semantics { contentDescription = "캠퍼스 센서 지도. 센서 ${campus.sensors.size}개. 센서 목록은 아래에서 읽을 수 있어요" }
+            .pointerInput(campus, heard, path) {
             if (onSelect == null || path != null) return@pointerInput
             detectTapGestures { tap ->
                 val s = size.width / MAP_W
@@ -81,15 +90,42 @@ fun CampusMap(
                 sensor.staleHours > 0 -> .45f
                 else -> 1f
             }
+            val lv = levels[sensor.id] ?: 0f
+            if (lv > 0.02f) drawCircle(Sw.Accent, (14 + 9 * lv) * s, center, alpha = .3f + .7f * lv, style = Stroke(2.5f * s))
             if (selected == sensor.id) drawCircle(Sw.Accent, 16 * s, center, style = Stroke(2 * s))
             pin(measurer, center, s, tone.bg, if (isHeard) tone.on else Sw.Text2, sensor.no, filled = isHeard, alpha = alpha)
-            if (sensor.id in LABELLED_SENSORS) {
-                val layout = measurer.measure(sensor.name, TextStyle(color = Sw.Text2, fontSize = (10f * s).toSp(), fontWeight = FontWeight.Medium))
-                drawText(layout, topLeft = Offset(center.x + 15 * s, center.y + 8 * s), alpha = alpha)
-            }
+        }
+        // 이름 라벨은 센서가 모여 있으면 겹치므로, 중요한 것부터 그리고 이미 그린 라벨·핀과 겹치면 건너뛴다.
+        if (path == null) {
+            val pinRects = campus.sensors.map { Rect(Offset(it.x * s - 12 * s, it.y * s - 12 * s), androidx.compose.ui.geometry.Size(24 * s, 24 * s)) }
+            val drawn = ArrayList<Rect>()
+            campus.sensors
+                .filter { it.id in LABELLED_SENSORS || (levels[it.id] ?: 0f) > 0.02f || it.id == selected }
+                .sortedByDescending { if (it.id == selected) 2f else (levels[it.id] ?: 0f) + if (it.id in LABELLED_SENSORS) .01f else 0f }
+                .forEach { sensor ->
+                    val layout = measurer.measure(sensor.name, TextStyle(color = Sw.Text2, fontSize = (10f * s).toSp(), fontWeight = FontWeight.Medium))
+                    val c = Offset(sensor.x * s, sensor.y * s)
+                    val w = layout.size.width.toFloat(); val h = layout.size.height.toFloat()
+                    // 오른쪽 아래, 오른쪽 위, 왼쪽 아래, 왼쪽 위 순서로 빈 자리를 찾는다.
+                    val spots = listOf(Offset(c.x + 14 * s, c.y + 4 * s), Offset(c.x + 14 * s, c.y - 4 * s - h), Offset(c.x - 14 * s - w, c.y + 4 * s), Offset(c.x - 14 * s - w, c.y - 4 * s - h))
+                    val spot = spots.firstOrNull { tl ->
+                        val r = Rect(tl, androidx.compose.ui.geometry.Size(w, h))
+                        r.left >= 0 && r.right <= size.width && r.top >= 0 && r.bottom <= size.height &&
+                            drawn.none { it.overlaps(r) } && pinRects.indices.none { i -> campus.sensors[i].id != sensor.id && pinRects[i].overlaps(r) }
+                    }
+                    if (spot != null) {
+                        drawText(layout, topLeft = spot, alpha = if (sensor.staleHours > 0) .45f else 1f)
+                        drawn += Rect(spot, androidx.compose.ui.geometry.Size(w, h))
+                    }
+                }
         }
         if (me != null) {
             val c = Offset(me.first * s, me.second * s)
+            if (meRadius > 0f) {
+                val r = minOf(meRadius, 70f) * s
+                drawCircle(Sw.Text, r, c, alpha = .12f)
+                drawCircle(Sw.Text, r, c, alpha = .35f, style = Stroke(1.5f * s))
+            }
             drawCircle(Sw.Text, 13 * s, c, alpha = .25f)
             drawCircle(Sw.Bg, 8 * s, c)
             drawCircle(Sw.Text, 6 * s, c)

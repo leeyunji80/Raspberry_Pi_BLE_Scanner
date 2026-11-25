@@ -25,6 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -59,19 +62,19 @@ fun GenreScreen(vm: AppViewModel) {
                                 Box(
                                     Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Sw.Surface)
                                         .let { if (selected) it.border(2.dp, Sw.Accent, RoundedCornerShape(12.dp)) else it }
-                                        .alpha(if (g.ready) 1f else .55f)
-                                        .clickable(enabled = g.ready) { vm.setGenreChoice(g.id) },
+                                        .clickable { vm.setGenreChoice(g.id) }
+                                        .semantics(mergeDescendants = true) { this.selected = selected; contentDescription = "${g.name}, ${g.tempo}, ${g.inst}" },
                                 ) {
                                     Column {
                                         Cover(track.cover, Modifier.fillMaxWidth().padding(bottom = 0.dp))
                                         Column(Modifier.padding(12.dp)) {
                                             Text(g.name, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                                            Text(if (g.ready) g.tempo else "준비 중", color = Sw.Text2, fontSize = 12.sp)
+                                            Text(g.tempo, color = Sw.Text2, fontSize = 12.sp)
+                                            Text(g.inst, color = Sw.Text3, fontSize = 12.sp)
                                         }
                                     }
                                     if (selected) Icon(Icons.Filled.CheckCircle, null, tint = Sw.Accent, modifier = Modifier.padding(8.dp).size(24.dp))
-                                    if (!g.ready) Icon(Icons.Filled.Lock, null, tint = Sw.Text, modifier = Modifier.padding(10.dp).size(18.dp))
-                                    if (g.ready) {
+                                    run {
                                         RoundButton(
                                             if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                             if (playing) "${g.name} 미리 듣기 멈춤" else "${g.name} 미리 듣기",

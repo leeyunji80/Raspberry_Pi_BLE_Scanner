@@ -1,36 +1,56 @@
 package com.team8.soundwalk.ui
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.team8.soundwalk.BuildConfig
 import com.team8.soundwalk.data.CampusMapper
+import com.team8.soundwalk.data.Fix
+import com.team8.soundwalk.data.GenreSegment
+import com.team8.soundwalk.data.Geo
 import com.team8.soundwalk.data.HistoryRepository
+import com.team8.soundwalk.data.LocationTracker
+import com.team8.soundwalk.data.MapProjection
+import com.team8.soundwalk.data.SensorStats
+import com.team8.soundwalk.data.SpeedEstimator
+import com.team8.soundwalk.data.WalkRepository
+import com.team8.soundwalk.data.local.WalkDatabase
 import com.team8.soundwalk.mock.BASE_SENSORS
-import com.team8.soundwalk.mock.MockSensor
-import com.team8.soundwalk.music.Music
-import com.team8.soundwalk.music.MusicParams
-import com.team8.soundwalk.network.ApiClient
 import com.team8.soundwalk.mock.Campus
 import com.team8.soundwalk.mock.CoverSpec
-import com.team8.soundwalk.mock.INITIAL_HEARD
-import com.team8.soundwalk.mock.INITIAL_WALKS
+import com.team8.soundwalk.mock.LiveValue
+import com.team8.soundwalk.mock.MAP_H
+import com.team8.soundwalk.mock.MAP_W
+import com.team8.soundwalk.mock.MockSensor
 import com.team8.soundwalk.mock.Track
 import com.team8.soundwalk.mock.WALK_LENGTH
 import com.team8.soundwalk.mock.WALK_PATH
 import com.team8.soundwalk.mock.WALK_SPEED
 import com.team8.soundwalk.mock.Walk
+import com.team8.soundwalk.mock.WalkPass
+import com.team8.soundwalk.mock.genreName
 import com.team8.soundwalk.mock.nearestOnPath
 import com.team8.soundwalk.mock.walkLevels
 import com.team8.soundwalk.mock.walkTitleFor
 import com.team8.soundwalk.mock.walkTrack
+import com.team8.soundwalk.music.Music
+import com.team8.soundwalk.music.MusicInput
+import com.team8.soundwalk.music.MusicParams
+import com.team8.soundwalk.network.ApiClient
+import com.team8.soundwalk.preprocess.InputSmoother
 import com.team8.soundwalk.service.WalkService
 import com.team8.soundwalk.service.WalkState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -42,6 +62,7 @@ sealed interface Page {
     data object Genre : Page
     data class WalkDetail(val id: String) : Page
     data object Settings : Page
+    data object Diagnostics : Page
 }
 
 sealed interface Sheet {
@@ -69,20 +90,41 @@ data class Live(
     val paused: Boolean = false,
     val real: Boolean = false,
     val levels: List<Pair<String, Float>> = WALK_PATH.map { it to 0f },
+    /** 지금 가장 가까운 센서(없으면 null) */
     val nearest: String? = null,
+    /** 음악에 쓰는 현재 구역. 센서가 끊겨도 마지막 구역을 유지한다(QR-01). */
+    val zone: String? = null,
+    /** 마지막으로 센서가 들린 시각(ms). 끊긴 뒤 경과 시간 표시에 쓴다. */
+    val lastHeardMs: Long? = null,
+    /** 구역 안내 자막(AC-1) */
+    val caption: String? = null,
+    /** 걷는 속도(m/s, 최근 5개 이동평균). 모르면 null */
+    val speed: Float? = null,
 )
+
+/** 걷는 중 지도에 그릴 내 위치(MP-5). */
+data class MyPosition(val x: Float, val y: Float, val accuracyUnits: Float, val accuracyM: Float)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("soundwalk", Context.MODE_PRIVATE)
+    private val db = WalkDatabase.get(app)
+    private val walkRepo = WalkRepository(db.walks(), prefs)
+    private val history = HistoryRepository(ApiClient.api, BuildConfig.TEAM_API_KEY, db.history(), log = { WalkState.log(it) })
 
     var onboarded by mutableStateOf(prefs.getBoolean("onboarded", false)); private set
     var genre by mutableStateOf(prefs.getString("genre", "hiphop") ?: "hiphop"); private set
+    /** 음성 안내(ST-3). 처음 값은 꺼짐 */
     var voice by mutableStateOf(prefs.getBoolean("voice", false)); private set
+    /** 소리 크기(ST-2). 처음 값은 70 */
     var volume by mutableStateOf(prefs.getInt("volume", 70)); private set
-    var large by mutableStateOf(prefs.getBoolean("large", false)); private set
+    /** 큰 글씨(ST-4): 시스템 글꼴 배율에 앱 글자를 1.125배 더한다. */
+    var large by mutableStateOf(prefs.getBoolean("large", prefs.getInt("text_level", 0) > 0)); private set
+    /** 가까운 센서가 바뀔 때 진동으로 알린다. */
+    var haptic by mutableStateOf(prefs.getBoolean("haptic", true)); private set
+    var bluetoothOn by mutableStateOf(true); private set
     /** 센서 없이 화면을 시연하기 위한 데모 걷기(시뮬레이션). */
     var demoMode by mutableStateOf(prefs.getBoolean("demo", true)); private set
-    /** 내가 받은 센서 값을 서버로 보낼지(FR-UP-01). 온보딩에서 동의를 받는다. */
+    /** 받은 센서 값을 서버로 보낼지. 운영 데이터 오염을 막으려고 처음 값은 꺼짐(팀 결정). */
     var upload by mutableStateOf(prefs.getBoolean("upload", false)); private set
 
     var tab by mutableStateOf(Tab.HOME); private set
@@ -92,35 +134,106 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var playerOpen by mutableStateOf(false); private set
     var wrappedOpen by mutableStateOf(false); private set
 
-    var walks by mutableStateOf(INITIAL_WALKS); private set
-    var heard by mutableStateOf(INITIAL_HEARD); private set
+    var walks by mutableStateOf(listOf<Walk>()); private set
+    var heard by mutableStateOf(prefs.getStringSet("heard", emptySet())!!.toList()); private set
     var playback by mutableStateOf(Playback()); private set
     var live by mutableStateOf<Live?>(null); private set
 
-    private var liveReadings by mutableStateOf<Map<String, Pair<Float?, Float?>>>(emptyMap())
-    /** 서버 지도(API-1)에서 받은 센서. 받기 전·실패 때는 null 이라 목업을 쓴다. */
+    private var liveReadings by mutableStateOf<Map<String, LiveValue>>(emptyMap())
+    /** 서버 지도(API-02)에서 받은 센서. 받기 전·실패 때는 null 이라 예시 값을 쓴다. */
     private var serverSensors by mutableStateOf<List<MockSensor>?>(null)
-    private var trends by mutableStateOf<Map<String, List<Float>>>(emptyMap())
-    private var d1h by mutableStateOf<Map<String, Float>>(emptyMap())
-    /** 서버 상태 안내문(FR-UI-07): "마지막 갱신 12:03" 또는 연결 실패 문구 */
+    private var projection by mutableStateOf<MapProjection?>(null)
+    /** 센서별 이력 파생 값(DP-4). 캐시에서 계산한다. */
+    private var stats by mutableStateOf<Map<String, SensorStats>>(emptyMap())
+    /** 서버 상태 안내문: "마지막 갱신 12:03" 또는 연결 실패 문구 */
     var serverStatus by mutableStateOf("서버에 연결하는 중"); private set
     var serverOk by mutableStateOf(false); private set
 
     val campus: Campus by derivedStateOf {
-        val base = serverSensors?.map { s -> d1h[s.id]?.let { s.copy(d1h = it) } ?: s }
-        Campus(base ?: BASE_SENSORS, real = base != null, trends = trends).withLive(liveReadings)
+        val base = serverSensors?.map { s ->
+            val st = stats[s.id] ?: return@map s
+            s.copy(d1h = st.d1hTemp ?: s.d1h, trendKnown = st.d1hTemp != null, d1hCo2 = st.d1hCo2, dailyRange = st.dailyRange)
+        }
+        Campus(base ?: BASE_SENSORS, real = base != null, trends = stats.mapValues { it.value.todayPoints }).withLive(liveReadings)
     }
 
-    private val history = HistoryRepository(ApiClient.api, BuildConfig.TEAM_API_KEY, log = { WalkState.log(it) })
+    /**
+     * 캠퍼스 평균을 어제 같은 시각과 비교(HM-1). 이력 캐시가 있는 센서(3곳 이상)만으로 계산하고, 부족하면 null.
+     * 양수면 오늘이 더 따뜻하다.
+     */
+    val yesterdayDiff: Float? by derivedStateOf {
+        val c = campus
+        if (!c.real) return@derivedStateOf null
+        val pairs = c.sensors.filter { it.usable }.mapNotNull { s -> stats[s.id]?.yesterdayTemp?.let { s.temp to it } }
+        if (pairs.size < 3) null else pairs.map { it.first }.average().toFloat() - pairs.map { it.second }.average().toFloat()
+    }
 
-    /** 센서 정보를 열 때만 호출한다. 어제~오늘의 짧은 구간만 조회한다(HistoryRepository 가 한도를 지킨다). */
-    fun loadTrend(sensorId: String) {
-        val lab = CampusMapper.labOf(sensorId) ?: return
-        if (!campus.real || sensorId in trends) return
+    /** 홈의 어제 비교가 무엇을 비교했는지. 예: "지금(11:42)과 어제 같은 시각 · 센서 5곳 평균" */
+    val yesterdayBasis: String? by derivedStateOf {
+        val c = campus
+        if (!c.real) return@derivedStateOf null
+        val n = c.sensors.count { it.usable && stats[it.id]?.yesterdayTemp != null }
+        if (n < 3) null else "지금(${com.team8.soundwalk.mock.fmtMeasured(System.currentTimeMillis())})과 어제 같은 시각 비교 · 센서 ${n}곳 평균"
+    }
+
+    private var myFix by mutableStateOf<Fix?>(null)
+    private val speedEstimator = SpeedEstimator()
+    private val tracker = LocationTracker(app) { fix, speed -> myFix = fix; speedEstimator.add(fix, speed) }
+
+    /** 걷는 중 지도의 내 위치(MP-5). 걷는 중이 아니거나 위치를 못 얻었거나 캠퍼스 밖이면 null. */
+    val myPosition: MyPosition? by derivedStateOf {
+        val fix = myFix ?: return@derivedStateOf null
+        val proj = projection ?: return@derivedStateOf null
+        if (live == null || !campus.real) return@derivedStateOf null
+        val x = proj.x(fix.lon); val y = proj.y(fix.lat)
+        if (x !in -10f..(MAP_W + 10) || y !in -10f..(MAP_H + 10)) return@derivedStateOf null
+        MyPosition(x, y, (fix.accuracyM / proj.metersPerUnit).toFloat(), fix.accuracyM)
+    }
+
+    private val guide = VoiceGuide(app)
+    private val smoother = InputSmoother()
+    private var lastZoneAnnounced: String? = null
+    private var silentAnnounced = false
+    private var btTick = 0
+    private var statTick = 0
+    private var snackId = 0
+    private val music = Music.get(app)
+    private var playbackMusic = false
+    private var musicTick = 0
+    private val passLog = ArrayList<WalkPass>()
+    private val segments = ArrayList<GenreSegment>()
+    private val speedSamples = ArrayList<Float>()
+    private var walkStartMs = 0L
+    private var walkStartClock = "00:00"
+    private val historyLoading = HashSet<String>()
+
+    /** 이어폰이 빠지면 자동 일시정지한다(ON-6, WK-7). */
+    private val noisy = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) autoPause("이어폰이 빠져서 일시정지했어요")
+        }
+    }
+
+    init {
+        music.setVolume(volume)
+        music.onFocusLost = { viewModelScope.launch(Dispatchers.Main) { autoPause("다른 소리 때문에 일시정지했어요") } }
+        ContextCompat.registerReceiver(app, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+        viewModelScope.launch { walks = runCatching { walkRepo.load() }.getOrDefault(emptyList()) }
+        viewModelScope.launch { WalkState.endRequests.collect { endWalk() } }
+        // 센서 지도(API-02)는 60초마다 갱신한다. 실패하면 마지막 값을 유지하고 같은 간격으로 다시 시도한다(SV-5).
         viewModelScope.launch {
-            val t = history.trend(lab) ?: return@launch
-            trends = trends + (sensorId to t.points)
-            t.d1h?.let { d1h = d1h + (sensorId to it) }
+            var warmed = false
+            while (true) {
+                refreshMap()
+                if (!warmed && serverSensors != null) { warmed = true; warmHistory() }
+                delay(60_000)
+            }
+        }
+        viewModelScope.launch {
+            while (true) {
+                delay(200)
+                tick(0.2f)
+            }
         }
     }
 
@@ -128,6 +241,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val items = ApiClient.api.map()
             val sensors = CampusMapper.toSensors(items, System.currentTimeMillis())
+            projection = CampusMapper.projection(items)
             if (sensors == null) { serverOk = false; serverStatus = "서버에서 센서 목록을 받지 못했어요" }
             else {
                 serverSensors = sensors
@@ -141,26 +255,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private var snackId = 0
-    private val music = Music.get(app)
-    private var playbackMusic = false
-    private var musicTick = 0
+    /** 이미 캐시된 센서의 파생 값을 다시 계산하고, 홈의 어제 비교(HM-1)를 위해 오픈소스 5대 이력을 준비한다. */
+    private fun warmHistory() {
+        viewModelScope.launch {
+            runCatching { history.cachedSensors() }.getOrDefault(emptyList()).forEach { lab -> refreshStats(lab) }
+            CampusMapper.OPENSRC_LAB_TO_ID.keys.forEach { lab -> ensureHistoryLab(lab) }
+        }
+    }
 
-    init {
-        music.setVolume(volume)
-        // 센서 지도(API-1)는 60초마다 갱신한다. 실패하면 마지막 값을 유지하고 같은 간격으로 다시 시도한다.
-        viewModelScope.launch {
-            while (true) {
-                refreshMap()
-                delay(60_000)
-            }
+    private suspend fun refreshStats(lab: String) {
+        val st = runCatching { history.stats(lab) }.getOrNull() ?: return
+        stats = stats + (CampusMapper.idOf(lab) to st)
+    }
+
+    private suspend fun ensureHistoryLab(lab: String) {
+        if (!history.enabled || !historyLoading.add(lab)) return
+        try {
+            history.ensure(lab)
+            refreshStats(lab)
+        } finally {
+            historyLoading.remove(lab)
         }
-        viewModelScope.launch {
-            while (true) {
-                delay(200)
-                tick(0.2f)
-            }
-        }
+    }
+
+    /** 센서 정보를 열거나 새 구역에 들어설 때 그 센서의 이력을 준비한다(SV-4: 처음 필요할 때만 서버 호출). */
+    fun loadTrend(sensorId: String) {
+        val lab = CampusMapper.labOf(sensorId) ?: return
+        if (!campus.real) return
+        viewModelScope.launch { ensureHistoryLab(lab) }
     }
 
     // ───── 탐색 ─────
@@ -177,17 +299,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ───── 설정 ─────
     fun finishOnboarding() { prefs.edit().putBoolean("onboarded", true).apply(); onboarded = true }
     fun restartOnboarding() { pages = emptyList(); tab = Tab.HOME; onboarded = false }
-    fun setGenreChoice(id: String) { genre = id; prefs.edit().putString("genre", id).apply(); if (live != null) music.setGenre(id) }
+
+    /** 장르 바꾸기(GE-2). 걷는 중이면 알림을 띄우고 다음 마디부터 새 장르로 연주하며 장르 구간을 남긴다. */
+    fun setGenreChoice(id: String) {
+        if (id == genre) return
+        genre = id
+        prefs.edit().putString("genre", id).apply()
+        if (live != null) {
+            music.setGenre(id)
+            segments += GenreSegment(id, System.currentTimeMillis())
+            showSnack("장르를 ${withRo(genreName(id))} 바꿨어요")
+        }
+    }
     fun changeVoice(v: Boolean) { voice = v; prefs.edit().putBoolean("voice", v).apply() }
+    /** 걷는 중 화면의 음성 안내 버튼(AC-2) */
+    fun toggleVoiceFromWalk() {
+        changeVoice(!voice)
+        showSnack(if (voice) "음성 안내를 켰어요" else "음성 안내를 껐어요")
+    }
     fun changeVolume(v: Int) { volume = v; prefs.edit().putInt("volume", v).apply(); music.setVolume(v) }
     fun changeLarge(v: Boolean) { large = v; prefs.edit().putBoolean("large", v).apply() }
+    fun changeHaptic(v: Boolean) { haptic = v; prefs.edit().putBoolean("haptic", v).apply() }
     fun changeUpload(v: Boolean) { upload = v; prefs.edit().putBoolean("upload", v).apply() }
     fun changeDemoMode(v: Boolean) { demoMode = v; prefs.edit().putBoolean("demo", v).apply() }
 
-    // ───── 재생(30초 요약, 미리 듣기 등) ─────
-    // TODO: 박종은 님의 MusicEngine 과 연결하면 실제 소리가 난다. 지금은 재생 위치만 흘러간다.
+    // ───── 재생(30초 요약, 센서 소리, 장르 미리 듣기) ─────
     fun play(queue: List<Track>, index: Int = 0) {
-        if (live != null) { showSnack("걷기를 끝내면 들을 수 있어요"); return }
+        if (live != null) { showSnack("걷기를 끝내면 들을 수 있어요"); return } // WK-11
         if (queue.isNotEmpty()) playback = Playback(queue, index, 0f, true)
     }
 
@@ -196,6 +334,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val p = playback
         if (p.index < p.queue.size - 1) playback = p.copy(index = p.index + 1, position = 0f, playing = true)
     }
+    /** "이전": 3초 넘게 들었거나 첫 곡이면 처음부터, 아니면 앞 곡(PL-2) */
     fun prev() {
         val p = playback
         playback = if (p.position > 3 || p.index == 0) p.copy(position = 0f) else p.copy(index = p.index - 1, position = 0f, playing = true)
@@ -203,7 +342,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun seek(sec: Float) { playback = playback.copy(position = sec) }
     fun stopPlayback() { playback = Playback() }
 
-    /** 재생 중인 걷기를 다른 장르로 다시 듣기 */
+    /**
+     * 처음 실행의 소리 규칙 미리 듣기(ON-4): 'warm' 따뜻한 날, 'cold' 추운 날, 'co2low'/'co2high' CO2 가 낮은/높은 날.
+     * 같은 버튼을 다시 누르면 멈춘다.
+     */
+    fun playRulePreview(kind: String) {
+        val id = "rule:$kind"
+        if (playback.track?.id == id) { toggle(); return }
+        val title = mapOf("warm" to "따뜻한 날", "cold" to "추운 날", "co2low" to "CO2가 낮은 날", "co2high" to "CO2가 높은 날")[kind] ?: kind
+        play(listOf(Track(id, "preview", title, genreName(genre), "처음 실행", 10, CoverSpec(if (kind == "cold") 0 else 4, genre, kind.hashCode()), genre)))
+    }
+
+    /** 재생 중인 걷기를 다른 장르로 다시 듣기(PL-4). 저장된 걷기의 장르는 바꾸지 않는다. */
     fun swapGenre(newGenre: String) {
         val p = playback
         val t = p.track ?: return
@@ -212,33 +362,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ───── 걷기 ─────
-    /** [real] = true 면 WalkService 가 BLE 를 스캔한다(권한은 호출 전에 확보). */
+    /** [real] = true 면 WalkService 가 BLE 를 스캔한다(권한·이어폰 확인은 화면에서 끝낸 뒤 부른다). */
     fun startWalk(real: Boolean) {
-        playback = Playback()
+        playback = Playback() // 재생 대기열을 비운다(WK-1)
         playbackMusic = false
         live = Live(real = real)
+        music.setHold(0f)
         music.start(genre)
         playerOpen = true
+        lastZoneAnnounced = null; silentAnnounced = false
+        passLog.clear(); speedSamples.clear(); smoother.clear()
+        walkStartMs = System.currentTimeMillis()
+        walkStartClock = LocalTime.now().let { "%02d:%02d".format(it.hour, it.minute) }
+        segments.clear(); segments += GenreSegment(genre, walkStartMs)
+        WalkState.setPaused(false)
+        tracker.start()
+        if (voice) guide.speak("걷기를 시작해요")
         if (real) WalkService.start(getApplication())
     }
 
+    /** 일시정지와 이어 걷기(WK-6): 음악·걸은 시간·업로드를 멈춘다. BLE 는 저전력으로 계속한다. */
     fun toggleWalkPause() {
         val l = live ?: return
         live = l.copy(paused = !l.paused)
-        if (live!!.paused) music.stop() else music.start(genre)
+        WalkState.setPaused(!l.paused)
+        if (!l.paused) music.stop() else music.start(genre)
+    }
+
+    /** 이어폰 해제·전화로 자동 일시정지. 다시 재생하려면 사용자가 재개 버튼을 눌러야 한다. */
+    private fun autoPause(reason: String) {
+        val l = live
+        if (l != null && !l.paused) { toggleWalkPause(); showSnack(reason) }
+        else if (l == null && playback.playing) { playback = playback.copy(playing = false); showSnack(reason) }
     }
 
     fun endWalk() {
         val l = live ?: return
         music.stop()
+        tracker.stop()
+        WalkState.setPaused(false)
         if (l.real) WalkService.stop(getApplication())
+        val endMs = System.currentTimeMillis()
         val now = LocalTime.now()
         val w = Walk(
-            id = "w${System.currentTimeMillis()}", title = walkTitleFor(now.hour), date = LocalDate.now().toString(),
-            time = "%02d:%02d".format(now.hour, now.minute), genre = genre, seconds = maxOf(1, Math.round(l.elapsed)),
-            sensorIds = l.passed.ifEmpty { listOf(WALK_PATH.first()) }, offset = 0f, saved = false,
+            id = "w$endMs", title = walkTitleFor(now.hour), date = LocalDate.now().toString(),
+            time = walkStartClock, genre = WalkRepository.mainGenre(segments, endMs), seconds = maxOf(1, Math.round(l.elapsed)),
+            sensorIds = passLog.map { it.sensorId }, offset = 0f, saved = false,
+            passes = passLog.toList(), avgSpeed = speedSamples.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
+            seed = (endMs % Int.MAX_VALUE).toInt(),
         )
         walks = listOf(w) + walks
+        val segs = segments.toList()
+        viewModelScope.launch {
+            runCatching { walkRepo.save(w, segs) }.onFailure { showSnack("기록을 저장하지 못했어요") }
+        }
+        if (voice) guide.speak("걷기를 끝냈어요. 센서 ${w.sensorIds.size}곳을 지났어요")
         live = null
         liveReadings = emptyMap()
         playerOpen = false
@@ -248,6 +426,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteWalk(id: String) {
         walks = walks.filterNot { it.id == id }
+        viewModelScope.launch { runCatching { walkRepo.delete(id) } }
         val p = playback
         if (p.queue.any { it.walkId == id }) {
             val cur = p.track
@@ -261,16 +440,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSaved(id: String) {
         val w = walks.firstOrNull { it.id == id } ?: return
         walks = walks.map { if (it.id == id) it.copy(saved = !it.saved) else it }
+        viewModelScope.launch { runCatching { walkRepo.setSaved(id, !w.saved) } }
         showSnack(if (w.saved) "저장한 걷기에서 뺐어요" else "저장한 걷기에 담았어요")
     }
 
     // ───── 1틱(0.2초) ─────
     private fun tick(dt: Float) {
+        if (btTick++ % 10 == 0) {
+            bluetoothOn = runCatching {
+                (getApplication<Application>().getSystemService(android.bluetooth.BluetoothManager::class.java))?.adapter?.isEnabled ?: false
+            }.getOrDefault(true)
+        }
+        // 이력 파생 값(1시간 변화 등)은 시간이 지나면 달라지므로 5분마다 캐시에서 다시 계산한다.
+        if (statTick++ % 1500 == 0 && stats.isNotEmpty()) {
+            viewModelScope.launch { stats.keys.mapNotNull { CampusMapper.labOf(it) }.forEach { refreshStats(it) } }
+        }
         val l = live
         if (l != null) {
             if (l.paused) return
-            live = if (l.real) realTick(l, dt) else demoTick(l, dt)
-            live?.let { noteHeard(it); driveWalkMusic(it) }
+            val moved = if (l.real) realTick(l, dt) else demoTick(l, dt)
+            val speed = speedEstimator.speed(System.currentTimeMillis())
+            if (speed != null && btTick % 10 == 0) speedSamples += speed
+            live = updateZone(moved.copy(speed = speed))
+            // 디버그 빌드에서만 5초마다 걷기 상태를 logcat 에 남긴다(adb logcat -s Soundwalk).
+            if (com.team8.soundwalk.BuildConfig.DEBUG && btTick % 25 == 0) live?.let { s ->
+                android.util.Log.i("Soundwalk", "걷기 상태: ${if (s.real) "실제" else "데모"}, 스냅샷 센서 ${WalkState.snapshot.value?.sensors?.size ?: -1}개, " +
+                    "들림 ${s.levels.filter { it.second > 0.02f }.joinToString { it.first + " " + "%.2f".format(it.second) }.ifEmpty { "없음" }}, " +
+                    "구역 ${s.zone ?: "-"}, 음악 ${if (music.isRunning) "재생" else "멈춤"}")
+            }
+            live?.let { noteHeard(it); driveWalkMusic(it); announce(it) }
             return
         }
         val p = playback
@@ -281,49 +479,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playback = when {
             pos < t.duration -> p.copy(position = pos)
             p.index < p.queue.size - 1 -> p.copy(index = p.index + 1, position = 0f)
-            else -> p.copy(playing = false, position = 0f)
+            else -> p.copy(playing = false, position = 0f) // PL-3
         }
     }
 
     private fun demoTick(l: Live, dt: Float): Live {
         val dist = minOf(WALK_LENGTH, l.dist + WALK_SPEED * dt)
-        val levels = walkLevels(dist)
-        val passed = (l.passed + levels.filter { it.second >= .5f }.map { it.first }.filter { it !in l.passed })
-        return l.copy(elapsed = l.elapsed + dt, dist = dist, levels = levels, passed = passed, nearest = nearestOnPath(dist))
+        return l.copy(elapsed = l.elapsed + dt, dist = dist, levels = walkLevels(dist), nearest = nearestOnPath(dist))
     }
 
-    /** 실제 BLE 스냅샷(WalkState)을 같은 모양으로 바꾼다. */
+    /** 실제 BLE 스냅샷(WalkState)을 같은 모양으로 바꾼다. 캠퍼스 센서 전부가 대상이다. */
     private fun realTick(l: Live, dt: Float): Live {
-        val snap = WalkState.snapshot.value
-        if (snap == null) return l.copy(elapsed = l.elapsed + dt)
-        val byId = snap.sensors.associateBy { it.sensorId }
-        // 목업의 s1..s5 가 실제 opensrc1..5 와 같은 센서다.
-        val levels = WALK_PATH.map { id -> id to (byId["opensrc" + id.drop(1)]?.level ?: 0f) }
-        val live = byId.entries.mapNotNull { (rid, st) ->
-            val mid = com.team8.soundwalk.mock.mockIdOf(rid) ?: return@mapNotNull null
+        val snap = WalkState.snapshot.value ?: return l.copy(elapsed = l.elapsed + dt, levels = emptyList(), nearest = null)
+        val heardNow = snap.sensors.mapNotNull { st -> CampusMapper.campusIdOfBle(st.sensorId)?.let { it to st } }
+        val levels = heardNow.filter { it.second.level > 0f }.map { (id, st) -> id to st.level }
+        val values = heardNow.mapNotNull { (id, st) ->
             val r = st.reading ?: return@mapNotNull null
-            mid to (r.tempC to r.humidity)
+            smoother.add(id, r.measuredAtMs, r.tempC, r.eco2Ppm)
+            id to LiveValue(r.tempC, r.humidity, r.eco2Ppm, if (st.sensorId.startsWith("opensrc")) "eCO2" else "CO2", r.aqi, r.tvocPpb)
         }.toMap()
-        if (live != liveReadings) liveReadings = live
-        val nearest = snap.user.nearestSensorId?.let { com.team8.soundwalk.mock.mockIdOf(it) }
-        val passed = l.passed + levels.filter { it.second >= .5f }.map { it.first }.filter { it !in l.passed }
-        val dist = nearest?.let { WALK_PATH.indexOf(it) * 100f } ?: l.dist
-        return l.copy(elapsed = l.elapsed + dt, dist = dist, levels = levels, passed = passed, nearest = nearest)
+        if (values != liveReadings) liveReadings = values
+        val nearest = snap.user.nearestSensorId?.let { CampusMapper.campusIdOfBle(it) }?.takeIf { id -> levels.any { it.first == id } }
+        return l.copy(elapsed = l.elapsed + dt, levels = levels, nearest = nearest)
     }
 
-    /** 걷는 중: 센서별 level 을 소리 크기로, 가까운 센서들의 값을 음악 변수로 넘긴다. */
+    /** 현재 구역(QR-01): 가까운 센서가 있으면 그 센서, 없으면 마지막 구역을 유지한다. */
+    private fun updateZone(l: Live): Live {
+        val audible = l.levels.any { it.second > 0.02f }
+        val now = System.currentTimeMillis()
+        return l.copy(
+            zone = l.nearest ?: l.zone,
+            lastHeardMs = if (audible) now else l.lastHeardMs,
+        )
+    }
+
+    private fun inputFor(sensorId: String, speed: Float?, hour: Int, temp: Float? = null, co2: Int? = null): MusicInput {
+        val c = campus
+        val s = c.sensor(sensorId)
+        val t = temp ?: smoother.temp(sensorId) ?: s.temp
+        return MusicInput(
+            tempC = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(t), co2 = co2 ?: smoother.co2(sensorId) ?: s.co2.takeIf { it >= 0 },
+            diffC = t - c.average, d1hTemp = if (s.trendKnown) s.d1h else null, d1hCo2 = s.d1hCo2,
+            rank = if (s.usable) c.rank(sensorId) else (c.usableCount + 1) / 2, sensorCount = c.usableCount, dailyRange = s.dailyRange,
+            stale = s.staleHours > 0 || s.bad, speedMps = speed, hour = hour,
+        )
+    }
+
+    /** 걷는 중: 센서별 level 을 소리 크기로, 현재 구역의 값을 음악 변수로 넘긴다(엔진은 마디 경계에서 반영). */
     private fun driveWalkMusic(l: Live) {
         music.start(genre)
         music.updateLevels(l.levels.toMap())
-        if (musicTick++ % 5 == 0) {
-            val c = campus
-            val parts = l.levels.filter { it.second > 0.02f }.map { (id, w) -> MusicParams.of(c.sensor(id), c) to w }
-            val fallback = listOf(MusicParams.of(c.sensor(l.nearest ?: c.ranked.first().id), c) to 1f)
-            music.updateParams(MusicParams.blend(parts.ifEmpty { fallback }))
+        val zone = l.zone
+        // 한 번 들은 구역은 센서가 끊겨도 작게 유지하고, 아직 아무것도 못 들었으면 무음이다(QR-01).
+        val audible = l.levels.any { it.second > 0.02f }
+        music.setHold(if (zone != null && !audible) HOLD_LEVEL else 0f)
+        if (zone != null && musicTick++ % 5 == 0) {
+            music.updateParams(MusicParams.of(inputFor(zone, l.speed, LocalTime.now().hour)))
         }
     }
 
-    /** 30초 요약·센서 소리·장르 미리 듣기 재생 중에 같은 엔진으로 소리를 낸다. */
+    /** 다시 듣기 재생 중에도 같은 엔진으로 소리를 낸다. 걷기 곡은 그때 기록한 값으로 다시 만든다(WD-2). */
     private fun drivePlaybackMusic(p: Playback) {
         val t = p.track
         if (t == null || !p.playing) {
@@ -332,24 +547,89 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (!playbackMusic || music.genre != t.genre) { music.start(t.genre); music.setGenre(t.genre); playbackMusic = true }
         val c = campus
+        val w = t.walkId?.let { id -> walks.firstOrNull { it.id == id } }
         val ids = when {
             t.sensorId != null -> listOf(t.sensorId)
-            t.walkId != null -> walks.firstOrNull { it.id == t.walkId }?.sensorIds.orEmpty()
+            w != null -> w.sensorIds
             else -> emptyList()
         }
-        val current = if (ids.isEmpty()) c.ranked.first().id
-        else ids[(p.position / t.duration * ids.size).toInt().coerceIn(0, ids.size - 1)]
+        val idx = (p.position / t.duration * ids.size).toInt().coerceIn(0, maxOf(0, ids.size - 1))
+        val current = ids.getOrNull(idx) ?: c.ranked.first().id
+        music.setHold(0f)
         music.updateLevels(mapOf(current to 1f))
-        if (musicTick++ % 5 == 0) music.updateParams(MusicParams.of(c.sensor(current), c))
+        if (t.id.startsWith("rule:")) {
+            // 소리 규칙 미리 듣기: 온도는 주선율 음역, CO2 는 반주 음색만 바꿔 들려준다.
+            val kind = t.id.removePrefix("rule:")
+            music.updateParams(MusicParams.of(MusicInput(
+                tempC = when (kind) { "warm" -> 28f; "cold" -> 2f; else -> 15f },
+                co2 = when (kind) { "co2low" -> 420; "co2high" -> 1900; else -> 700 },
+                diffC = when (kind) { "warm" -> 1f; "cold" -> -1f; else -> 0f }, d1hTemp = null, d1hCo2 = null,
+                rank = 2, sensorCount = 3, dailyRange = null, stale = false, speedMps = null, hour = LocalTime.now().hour,
+            )))
+            return
+        }
+        if (musicTick++ % 5 == 0) {
+            val pass = w?.passes?.getOrNull(idx)
+            val hour = w?.time?.substringBefore(":")?.toIntOrNull() ?: LocalTime.now().hour
+            music.updateParams(MusicParams.of(inputFor(current, w?.avgSpeed, hour, pass?.temp, pass?.co2)))
+        }
     }
 
-    override fun onCleared() { music.stop() }
+    override fun onCleared() {
+        music.stop(); guide.shutdown(); tracker.stop()
+        runCatching { getApplication<Application>().unregisterReceiver(noisy) }
+    }
 
+    /** 새 구역에 들어서면 "{센서 이름}, {순위 설명}"을 말하고 자막으로 보여 준다(AC-1). 한참 안 들리면 한 번 알린다. */
+    private fun announce(l: Live) {
+        val nearest = l.nearest
+        if (nearest != null && nearest != lastZoneAnnounced) {
+            lastZoneAnnounced = nearest
+            silentAnnounced = false
+            val text = "${campus.sensor(nearest).name}, ${campus.place(nearest)}"
+            live = live?.copy(caption = text)
+            if (voice) guide.speak(text)
+            if (haptic) guide.vibrate()
+            loadTrend(nearest)
+        } else if (nearest == null && !silentAnnounced) {
+            val since = l.lastHeardMs
+            if (since == null || System.currentTimeMillis() - since > 15_000) {
+                silentAnnounced = true
+                lastZoneAnnounced = null
+                live = live?.copy(caption = "주변 센서를 찾는 중")
+                if (voice && since != null) guide.speak("주변 센서를 찾는 중이에요")
+            }
+        }
+    }
+
+    /** 들어 본 센서(WK-8): 정규화 음량 0.5 이상(약 -72dBm 이상)이면 들어 본 센서로 기록하고 그때 값을 걷기에 남긴다. */
     private fun noteHeard(l: Live) {
-        val fresh = l.passed.filter { it !in heard }
+        val c = campus
+        l.levels.filter { it.second >= 0.5f && it.first !in l.passed }.forEach { (id, _) ->
+            val s = c.sensor(id)
+            passLog += WalkPass(id, System.currentTimeMillis(), s.temp, s.co2.takeIf { it >= 0 }, s.co2Kind, s.hum.takeIf { it >= 0 }?.toFloat())
+            live = live?.copy(passed = (live?.passed ?: emptyList()) + id)
+        }
+        val fresh = (live?.passed ?: emptyList()).filter { it !in heard }
         if (fresh.isNotEmpty()) {
             heard = heard + fresh
-            showSnack("새로 들은 센서 ${campus.sensor(fresh.last()).name}")
+            prefs.edit().putStringSet("heard", heard.toSet()).apply()
+            showSnack("새로 들은 센서 ${c.sensor(fresh.last()).name}")
         }
+    }
+
+    /** 위치 권한이 있는지(걷는 속도, 내 위치 점) */
+    fun hasLocationPermission() = tracker.hasPermission()
+
+    /** 내 위치에서 가장 가까운 센서까지 거리(m). 걷는 중 지도 안내용 */
+    fun nearestSensorDistance(): Pair<String, Double>? {
+        val fix = myFix ?: return null
+        val s = campus.sensors.filter { !it.lat.isNaN() }.minByOrNull { Geo.distanceM(fix.lat, fix.lon, it.lat, it.lon) } ?: return null
+        return s.name to Geo.distanceM(fix.lat, fix.lon, s.lat, s.lon)
+    }
+
+    companion object {
+        /** 센서가 끊긴 뒤 유지하는 마지막 구역 소리의 크기(QR-01, 초기 설계값) */
+        const val HOLD_LEVEL = 0.3f
     }
 }

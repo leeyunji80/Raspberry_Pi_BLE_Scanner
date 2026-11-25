@@ -12,14 +12,14 @@ import kotlin.math.min
  * 서버 연동이 되면 이 파일의 센서 목록과 걷기 기록을 실제 데이터로 교체한다.
  */
 
-data class Genre(val id: String, val name: String, val tempo: String, val inst: String, val ready: Boolean)
+data class Genre(val id: String, val name: String, val tempo: String, val inst: String, val ready: Boolean, val minBpm: Int = 90, val maxBpm: Int = 90)
 
 val GENRES = listOf(
-    Genre("ballad", "발라드", "60에서 80 BPM", "피아노와 현악기", true),
-    Genre("hiphop", "힙합", "85에서 95 BPM", "드럼 비트와 베이스", true),
-    Genre("jazz", "재즈", "곡마다 다른 빠르기", "피아노와 색소폰", true),
-    Genre("pop", "팝", "100에서 130 BPM", "신시사이저와 4박 킥", false),
-    Genre("indie", "인디", "곡마다 다른 빠르기", "어쿠스틱 기타", false),
+    Genre("ballad", "발라드", "60~80 BPM", "피아노와 현악기", true, 60, 80),
+    Genre("hiphop", "힙합", "85~95 BPM", "드럼 비트와 베이스", true, 85, 95),
+    Genre("jazz", "재즈", "90~120 BPM", "피아노와 색소폰", true, 90, 120),
+    Genre("pop", "팝", "100~130 BPM", "신시 리드와 드럼", true, 100, 130),
+    Genre("indie", "인디", "75~105 BPM", "기타와 가벼운 퍼커션", true, 75, 105),
 )
 val READY_GENRES = GENRES.filter { it.ready }
 fun genreName(id: String) = GENRES.first { it.id == id }.name
@@ -27,25 +27,40 @@ fun genreName(id: String) = GENRES.first { it.id == id }.name
 /** 장르별로 센서 값이 어떤 소리를 바꾸는지(프로토타입 `m`). */
 val GENRE_RULES: Map<String, List<Pair<String, String>>> = mapOf(
     "ballad" to listOf(
-        "온도" to "피아노 멜로디 음높이", "습도" to "현악기 울림", "캠퍼스 평균과의 차이" to "장조와 단조 화음",
-        "최근 1시간 변화" to "선율이 오르내리는 방향", "캠퍼스 안 순위" to "쌓이는 악기 수",
-        "이슬점" to "배경 소리 두께", "오늘 일교차" to "셈여림의 폭",
+        "온도" to "피아노형 주선율 음역", "캠퍼스 평균과의 차이" to "피아노·현악기 화음 밝기",
+        "최근 1시간 온도 변화" to "피아노 선율 방향", "CO2/eCO2" to "현악기 반주 음색",
+        "캠퍼스 온도 순위" to "피아노·현악기 레이어", "최근 1시간 CO2 변화" to "현악기 음색 변화 방향",
+        "오늘 일교차" to "피아노 강약 폭",
     ),
     "hiphop" to listOf(
-        "온도" to "베이스 음높이", "습도" to "샘플 소리의 먹먹함", "캠퍼스 평균과의 차이" to "킥 드럼 세기",
-        "최근 1시간 변화" to "하이햇 쪼개기", "캠퍼스 안 순위" to "드럼 패턴 종류",
-        "이슬점" to "스네어 잔향", "오늘 일교차" to "비트 변주 빈도",
+        "온도" to "베이스 주선율 음역", "캠퍼스 평균과의 차이" to "패드 화음 밝기",
+        "최근 1시간 온도 변화" to "베이스 선율 방향", "CO2/eCO2" to "패드 반주 음색",
+        "캠퍼스 온도 순위" to "비트·패드 레이어", "최근 1시간 CO2 변화" to "패드 음색 변화 방향",
+        "오늘 일교차" to "베이스·비트 강약 폭",
     ),
     "jazz" to listOf(
-        "온도" to "색소폰 멜로디 음높이", "습도" to "공간 울림", "캠퍼스 평균과의 차이" to "즉흥 연주의 음 개수",
-        "최근 1시간 변화" to "워킹 베이스 방향", "캠퍼스 안 순위" to "화음 복잡도",
-        "이슬점" to "브러시 드럼 질감", "오늘 일교차" to "솔로 길이",
+        "온도" to "색소폰 주선율 음역", "캠퍼스 평균과의 차이" to "피아노 화음 밝기",
+        "최근 1시간 온도 변화" to "색소폰 선율 방향", "CO2/eCO2" to "피아노 반주 음색",
+        "캠퍼스 온도 순위" to "피아노·베이스·드럼 레이어", "최근 1시간 CO2 변화" to "피아노 음색 변화 방향",
+        "오늘 일교차" to "색소폰 강약 폭",
+    ),
+    "pop" to listOf(
+        "온도" to "신스 리드 음역", "캠퍼스 평균과의 차이" to "패드 화음 밝기",
+        "최근 1시간 온도 변화" to "신스 선율 방향", "CO2/eCO2" to "패드 반주 음색",
+        "캠퍼스 온도 순위" to "신스·드럼 레이어", "최근 1시간 CO2 변화" to "패드 음색 변화 방향",
+        "오늘 일교차" to "신스 리드 강약 폭",
+    ),
+    "indie" to listOf(
+        "온도" to "기타형 주선율 음역", "캠퍼스 평균과의 차이" to "기타 화음 밝기",
+        "최근 1시간 온도 변화" to "기타형 선율 방향", "CO2/eCO2" to "기타 반주 음색",
+        "캠퍼스 온도 순위" to "기타·퍼커션 레이어", "최근 1시간 CO2 변화" to "기타 음색 변화 방향",
+        "오늘 일교차" to "기타 강약 폭",
     ),
 )
 
 /** 모든 장르에서 같은 규칙(프로토타입 `h`). */
 val COMMON_RULES = listOf(
-    "센서와의 거리" to "소리 크기", "시간대" to "배경 분위기", "걷는 속도" to "빠르기", "오래된 데이터" to "먹먹한 소리",
+    "센서와의 거리" to "구역 소리의 크기", "걷는 속도" to "빠르기(장르 범위 안)", "시간대" to "배경 분위기", "오래된 데이터" to "전체 소리를 먹먹하게",
 )
 
 data class MockSensor(
@@ -56,9 +71,27 @@ data class MockSensor(
     val co2: Int = -1,
     /** 온도가 범위를 벗어난 비정상 값(FR-PRE-01) */
     val bad: Boolean = false,
+    /** 이 값을 잰 시각(epoch ms). 서버 지도의 time, BLE 로 들었으면 받은 시각. 모르면 null */
+    val measuredAtMs: Long? = null,
+    /** "CO2"(일반 센서 실측) 또는 "eCO2"(오픈소스 센서 추정). 둘을 섞어 쓰지 않도록 따로 표시한다. */
+    val co2Kind: String = "CO2",
+    /** 오픈소스 센서를 BLE 로 들었을 때만 있는 값 */
+    val aqi: Int? = null,
+    val tvoc: Int? = null,
+    /** 이력으로 계산한 파생 값(DP-4). 모르면 null */
+    val d1hCo2: Int? = null,
+    val dailyRange: Float? = null,
+    /** 최근 1시간 온도 변화(d1h)를 알고 있는지. 서버 이력을 아직 못 받았으면 false */
+    val trendKnown: Boolean = true,
+    /** 서버가 알려 준 센서 설치 위치(WGS84). 목업이면 NaN */
+    val lat: Double = Double.NaN,
+    val lon: Double = Double.NaN,
 ) {
-    /** 순위·평균에 쓸 수 있는 센서: 값이 정상이고 하루 넘게 멈추지 않았다(FR-PRE-06). */
-    val usable: Boolean get() = !bad && staleHours < 24
+    /**
+     * 순위·평균에 쓸 수 있는 센서: 값이 정상이고 지금(1시간 안) 갱신 중이다(FR-PRE-06, 서버의 fresh 기준).
+     * 2026-11-25: 예전 기준(24시간 안)은 아침 7시 값과 한낮 값을 같이 비교해 가장 따뜻한/추운 곳 차이가 10℃ 넘게 벌어졌다.
+     */
+    val usable: Boolean get() = !bad && staleHours == 0
 
     /** 목록에 보여 줄 상태 문구. 정상이면 null. */
     val problemText: String? get() = when {
@@ -70,6 +103,9 @@ data class MockSensor(
 
     /** 습도는 BLE 로 직접 듣는 opensrc 5대만 값이 있다. 없으면 -1. */
     val humText: String? get() = if (hum >= 0) "습도 $hum%" else null
+
+    /** "CO₂ 612ppm" 또는 "eCO₂ 612ppm(추정)". 값이 없으면 null */
+    val co2Text: String? get() = if (co2 < 0) null else if (co2Kind == "eCO2") "eCO₂ ${co2}ppm(추정)" else "CO₂ ${co2}ppm"
 }
 
 val BASE_SENSORS = listOf(
@@ -117,7 +153,29 @@ class Campus(
     /** 센서별 최근 온도 흐름(이력 API, 오래된 것부터) */
     val trends: Map<String, List<Float>> = emptyMap(),
 ) {
-    private val good = sensors.filter { it.usable }.ifEmpty { sensors }
+    /** 지금 갱신 중인 센서. 없으면(밤사이 서버 정지 등) 하루 안의 값, 그것도 없으면 정상 값 전부로 대신한다. */
+    private val good = sensors.filter { it.usable }
+        .ifEmpty { sensors.filter { !it.bad && it.staleHours < 24 } }
+        .ifEmpty { sensors.filter { !it.bad } }
+        .ifEmpty { sensors }
+    /**
+     * 순위·평균·가장 따뜻한/추운 곳이 어떤 값으로 계산됐는지(언제, 몇 곳). 목업이면 null.
+     * 예: "1시간 안에 갱신된 8곳 기준 · 11:41~11:42 측정"
+     */
+    fun basisText(nowMs: Long = System.currentTimeMillis()): String? {
+        if (!real) return null
+        val times = good.mapNotNull { it.measuredAtMs }
+        val span = if (times.isEmpty()) "" else {
+            val a = fmtMeasured(times.min(), nowMs); val b = fmtMeasured(times.max(), nowMs)
+            if (a == b) " · $a 측정" else " · $a~$b 측정"
+        }
+        val head = if (good.all { it.usable }) "1시간 안에 갱신된 ${good.size}곳 기준"
+        else "지금 갱신 중인 센서가 없어 최근 값 ${good.size}곳 기준"
+        return head + span
+    }
+
+    /** 순위·평균에 쓰는 센서 수 */
+    val usableCount: Int get() = good.size
     /** 쓸 수 있는 센서는 따뜻한 순, 멈췄거나 이상한 센서는 맨 뒤 */
     val ranked = good.sortedByDescending { it.temp } + sensors.filter { it !in good }.sortedBy { it.staleHours }
     val average = good.map { it.temp }.average().toFloat()
@@ -125,7 +183,9 @@ class Campus(
     val coldest get() = good.minBy { it.temp }
 
     /** 서버 응답에 없는 센서(예: 꺼진 센서)는 목업 값으로 대신해 화면이 멈추지 않게 한다. */
-    fun sensor(id: String) = sensors.firstOrNull { it.id == id } ?: BASE_SENSORS.first { it.id == id }
+    fun sensor(id: String): MockSensor = sensors.firstOrNull { it.id == id }
+        ?: BASE_SENSORS.firstOrNull { it.id == id }
+        ?: MockSensor(id, id.removePrefix("x"), "센서 " + id.removePrefix("x"), average, -1, 0f, 0, MAP_W / 2, MAP_H / 2)
     /** 온도가 같으면 같은 순위(서버 온도는 정수라 동점이 많다). */
     fun rank(id: String): Int {
         val s = sensor(id)
@@ -140,6 +200,7 @@ class Campus(
     }
 
     fun place(id: String): String {
+        if (sensor(id) !in good) return if (sensor(id).bad) "값이 이상해 순위에서 빠진 곳" else "오래된 데이터라 순위에서 빠진 곳"
         val r = rank(id)
         return when (r) {
             1 -> "지금 캠퍼스에서 가장 따뜻한 곳"
@@ -159,17 +220,34 @@ class Campus(
     }
 
     /** BLE 로 받은 실제 값을 해당 센서에 덮어쓴다. */
-    fun withLive(live: Map<String, Pair<Float?, Float?>>): Campus {
+    /** BLE 로 받은 실제 값(원시값)을 해당 센서에 덮어쓴다. */
+    fun withLive(live: Map<String, LiveValue>): Campus {
         if (live.isEmpty()) return this
         return Campus(sensors.map { s ->
             val v = live[s.id] ?: return@map s
-            s.copy(temp = v.first ?: s.temp, hum = v.second?.toInt() ?: s.hum, staleHours = 0)
+            s.copy(
+                temp = v.temp ?: s.temp, hum = v.humidity?.toInt() ?: s.hum,
+                co2 = v.co2 ?: s.co2, co2Kind = v.co2Kind ?: s.co2Kind, aqi = v.aqi ?: s.aqi, tvoc = v.tvoc ?: s.tvoc,
+                staleHours = 0, bad = false, measuredAtMs = System.currentTimeMillis(),
+            )
         }, real, trends)
     }
 }
 
 fun round1(v: Float) = Math.round(v * 10f) / 10f
-fun fmtTemp(v: Float) = "%.1f℃".format(v)
+
+/** 측정 시각 표시: 오늘이면 "11:42", 다른 날이면 "11/24 12:20" */
+fun fmtMeasured(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
+    val zone = java.util.TimeZone.getTimeZone("Asia/Seoul")
+    val day = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.KOREA).apply { timeZone = zone }
+    val sameDay = day.format(java.util.Date(ms)) == day.format(java.util.Date(nowMs))
+    val f = java.text.SimpleDateFormat(if (sameDay) "HH:mm" else "M/d HH:mm", java.util.Locale.KOREA).apply { timeZone = zone }
+    return f.format(java.util.Date(ms))
+}
+/** 화면에 보이는 온도: 센서 측정값을 보정한 실제 기온 추정값(FR-PRE-02). [v] 는 센서 측정값이다. */
+fun fmtTemp(v: Float) = "약 %.1f℃".format(com.team8.soundwalk.preprocess.Preprocessor.actualTemp(v))
+/** 센서가 잰 그대로의 값(보정 전). 진단·설명용 */
+fun fmtSensorTemp(v: Float) = "%.1f℃".format(v)
 
 /** 온도 → 색 구간(프로토타입 `ae`). */
 fun toneOfTemp(t: Float) = max(0, min(5, floor((t - 3f) / 9f * 6f).toInt()))
@@ -180,14 +258,25 @@ fun fnv(s: String): Int {
     return t
 }
 
+/** BLE 로 방금 받은 센서 값 */
+data class LiveValue(val temp: Float?, val humidity: Float?, val co2: Int?, val co2Kind: String?, val aqi: Int?, val tvoc: Int?)
+
 data class CoverSpec(val tone: Int, val genre: String, val seed: Int)
 
 fun sensorCover(campus: Campus, id: String, genre: String) = CoverSpec(campus.tone(id), genre, fnv(id))
 
 // ───────── 걷기 기록 ─────────
+/** 걷기 중 지난 센서 하나와 그때의 값(WD-5). co2Kind 는 "CO2"(실측) 또는 "eCO2"(추정). */
+data class WalkPass(
+    val sensorId: String, val atMs: Long, val temp: Float?, val co2: Int?, val co2Kind: String?, val humidity: Float? = null,
+)
+
 data class Walk(
     val id: String, val title: String, val date: String, val time: String, val genre: String,
     val seconds: Int, val sensorIds: List<String>, val offset: Float, val saved: Boolean,
+    val passes: List<WalkPass> = emptyList(),
+    val avgSpeed: Float? = null,
+    val seed: Int = 0,
 )
 
 val INITIAL_WALKS = listOf(
@@ -202,7 +291,8 @@ val INITIAL_WALKS = listOf(
     Walk("w9", "첫 걷기", "2026-11-02", "08:48", "hiphop", 780, listOf("s4", "s3", "s2", "s1"), 2.4f, true),
 )
 
-fun Campus.walkTemp(w: Walk, sensorId: String) = sensor(sensorId).temp + w.offset
+/** 지날 때 기록한 온도가 있으면 그 값, 없으면(예전 기록) 지금 값으로 대신한다. */
+fun Campus.walkTemp(w: Walk, sensorId: String) = w.passes.firstOrNull { it.sensorId == sensorId }?.temp ?: (sensor(sensorId).temp + w.offset)
 /** 걷기에서 지나간 센서 중 값이 정상이고 멈추지 않은 것만 계산에 쓴다(없으면 전부). */
 fun Campus.walkUsable(w: Walk) = w.sensorIds.filter { sensor(it).usable }.ifEmpty { w.sensorIds }
 fun Campus.walkAverage(w: Walk) = walkUsable(w).map { walkTemp(w, it) }.average().toFloat()
@@ -229,59 +319,38 @@ fun walkTitleFor(hour: Int) = when {
 data class Meaning(val sound: String, val reason: String)
 
 /** 센서 값이 어떤 소리가 되는지 설명하는 문장(프로토타입 `_e`). */
-fun Campus.meanings(sensorId: String, genre: String, offset: Float = 0f): List<Meaning> {
-    val g = if (genre == "ballad" || genre == "jazz") genre else "hiphop"
+fun Campus.meanings(sensorId: String, genre: String, offset: Float = 0f, tempOverride: Float? = null): List<Meaning> {
+    val rules = GENRE_RULES[genre] ?: GENRE_RULES.getValue("hiphop")
+    fun inst(key: String) = rules.first { it.first == key }.second
     val s = sensor(sensorId)
-    val total = sensors.size
+    val temp = tempOverride ?: (s.temp + offset)
+    val diff = temp - average
     val rank = rank(sensorId)
-    val diff = s.temp - average
-    val cold = diff < 0
-    val same = abs(diff) < .05f
-    val upper = rank <= total / 2f
-    val rising = s.d1h > .05f
-    val falling = s.d1h < -.05f
-    val humid = s.hum >= 58
-    val humKnown = s.hum >= 0
-    fun pick(ballad: String, hiphop: String, jazz: String) = when (g) { "ballad" -> ballad; "jazz" -> jazz; else -> hiphop }
-
+    val total = usableCount
+    val step = min(4, max(0, (com.team8.soundwalk.preprocess.Preprocessor.actualTemp(temp) / 30f * 5).toInt())) // 실제 기온 추정 0~30℃ 5단계(SG-2)
+    val tier = if (!s.usable || total <= 1) 1 else ((rank - 1) * 3 / total).coerceIn(0, 2) // 0 상, 1 중, 2 하(순위에서 빠지면 중)
     val out = mutableListOf(
+        Meaning("${inst("온도")} ${listOf("가장 낮음", "낮음", "가운데", "높음", "가장 높음")[step]}", "온도 ${fmtTemp(temp)}"),
         Meaning(
-            if (same) pick("화음이 머무름", "킥 드럼 보통", "즉흥 음이 보통")
-            else pick(if (cold) "단조 화음" else "장조 화음", if (cold) "킥 드럼 약함" else "킥 드럼 셈", if (cold) "즉흥 음이 적음" else "즉흥 음이 많음"),
-            if (same) "캠퍼스 평균과 같음" else "캠퍼스 평균보다 ${"%.1f".format(abs(diff))}℃ ${if (cold) "추움" else "따뜻함"}",
+            "${inst("캠퍼스 평균과의 차이")} " + when { diff > 0.5f -> "밝음"; diff < -0.5f -> "어두움"; else -> "중간" },
+            if (abs(diff) < 0.05f) "캠퍼스 평균과 같음" else "캠퍼스 평균보다 ${"%.1f".format(abs(diff))}℃ ${if (diff < 0) "추움" else "따뜻함"}",
         ),
         Meaning(
-            pick(
-                if (upper) "피아노 멜로디 높음" else "피아노 멜로디 낮음",
-                if (upper) "베이스 높음" else "베이스 낮음",
-                if (upper) "색소폰 멜로디 높음" else "색소폰 멜로디 낮음",
-            ),
-            "온도 ${fmtTemp(s.temp + offset)}",
+            "${inst("최근 1시간 온도 변화")} " + if (!s.trendKnown) "유지" else when { s.d1h >= 0.5f -> "올라감"; s.d1h <= -0.5f -> "내려감"; else -> "유지" },
+            if (!s.trendKnown) "최근 1시간 변화 데이터 부족" else if (abs(s.d1h) < 0.05f) "최근 1시간 변화 없음"
+            else "최근 1시간 ${"%.1f".format(abs(s.d1h))}℃ ${if (s.d1h > 0) "오름" else "내림"}",
         ),
         Meaning(
-            pick(
-                if (rising) "선율이 올라감" else if (falling) "선율이 내려감" else "선율이 머무름",
-                if (rising) "하이햇 잘게 쪼갬" else if (falling) "하이햇 느슨함" else "하이햇 그대로",
-                if (rising) "워킹 베이스 올라감" else if (falling) "워킹 베이스 내려감" else "워킹 베이스 머무름",
-            ),
-            if (rising) "최근 1시간 ${"%.1f".format(s.d1h)}℃ 오름"
-            else if (falling) "최근 1시간 ${"%.1f".format(abs(s.d1h))}℃ 내림" else "최근 1시간 변화 없음",
+            "${inst("CO2/eCO2")} " + if (s.co2 < 0) "기본" else when { s.co2 >= 1200 -> "어둡고 부드러움"; s.co2 >= 800 -> "조금 부드러움"; else -> "또렷함" },
+            (s.co2Text ?: "CO₂ 데이터 없음") + " · 공기질 경보가 아닌 음악 표현",
         ),
         Meaning(
-            if (!humKnown) pick("현악기 울림 보통", "샘플 소리 보통", "공간 울림 보통") else pick(
-                if (humid) "현악기 울림 김" else "현악기 울림 짧음",
-                if (humid) "샘플 소리 먹먹함" else "샘플 소리 또렷함",
-                if (humid) "공간 울림 큼" else "공간 울림 작음",
-            ),
-            if (humKnown) "습도 ${s.hum}%" else "습도 값 없음(기본값)",
+            "${inst("캠퍼스 온도 순위")} " + listOf("3겹", "2겹", "1겹")[tier],
+            if (!s.usable) "순위에서 빠짐(오래된 데이터)" else if (rank == 1) "캠퍼스에서 가장 따뜻함" else if (rank >= total) "캠퍼스에서 가장 추움" else "캠퍼스에서 ${rank}번째로 따뜻함",
         ),
         Meaning(
-            pick(
-                if (upper) "악기 여러 겹" else "악기 한두 겹",
-                if (upper) "드럼 패턴 촘촘함" else "드럼 패턴 단순함",
-                if (upper) "화음 복잡함" else "화음 단순함",
-            ),
-            if (rank == 1) "캠퍼스에서 가장 따뜻함" else if (rank == total) "캠퍼스에서 가장 추움" else "캠퍼스에서 ${rank}번째로 따뜻함",
+            "${inst("오늘 일교차")} " + (s.dailyRange?.let { if (it >= 10f) "큼" else if (it >= 5f) "보통" else "작음" } ?: "보통"),
+            s.dailyRange?.let { "오늘 일교차(0시~지금) ${"%.1f".format(it)}℃" } ?: "오늘 일교차 데이터 부족",
         ),
     )
     if (s.staleHours > 0) out += Meaning("전체 소리 먹먹함", "${s.staleHours}시간 전 데이터")
@@ -315,7 +384,7 @@ fun soundtrackTrack(genre: String) = Track(
 
 // ───────── 걷기(라이브) ─────────
 /** 걷는 길: 테니스장 건너편 → 도서관 뒷편 (프로토타입 `Se`). */
-val WALK_PATH = listOf("s5", "s4", "s3", "s2", "s1")
+val WALK_PATH = listOf("s5", "s4", "s2", "s3", "s1")
 const val WALK_LENGTH = 400f
 const val WALK_SPEED = 6.5f
 

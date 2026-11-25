@@ -1,24 +1,19 @@
 package com.team8.soundwalk.data
 
 import com.team8.soundwalk.mock.BASE_SENSORS
-import com.team8.soundwalk.mock.MAP_H
-import com.team8.soundwalk.mock.MAP_W
 import com.team8.soundwalk.mock.MockSensor
 import com.team8.soundwalk.network.MapItem
 import com.team8.soundwalk.preprocess.Preprocessor
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.math.cos
 import kotlin.math.max
-import kotlin.math.min
 
 /** `/sensor/api/map` 응답(API-1)을 화면용 센서 목록으로 바꾼다. 순수 함수라 단위 테스트가 쉽다. */
 object CampusMapper {
     /** 연구실 이름 → 화면 id. opensrc1~5(s1~s5)는 BLE 로도 들리는 센서다. */
     val OPENSRC_LAB_TO_ID = mapOf("sensor 07" to "s1", "sensor 15" to "s2", "sensor 31" to "s3", "sensor 32" to "s4", "sensor 33" to "s5")
     private val LAB_NAME = Regex("^sensor\\s*0*(\\d{1,2})$", RegexOption.IGNORE_CASE)
-    private const val PAD = 26f
 
     /** 연구실 이름을 `sensor 07` 형식으로 맞춘다. 센서가 아니면 null(pws01, vs01 등은 미사용). */
     fun normalizeLab(name: String?): String? {
@@ -27,6 +22,16 @@ object CampusMapper {
     }
 
     fun idOf(lab: String): String = OPENSRC_LAB_TO_ID[lab] ?: ("x" + lab.removePrefix("sensor "))
+
+    /**
+     * BLE 로 들린 센서 id → 지도의 센서 id.
+     * opensrcN 은 s1~s5, 연구실 센서 `sensor 18` 은 x18. 알 수 없는 형식이면 null.
+     */
+    fun campusIdOfBle(bleId: String): String? {
+        Regex("^opensrc(\\d)$").matchEntire(bleId)?.let { return "s" + it.groupValues[1] }
+        val lab = normalizeLab(bleId) ?: return null
+        return idOf(lab)
+    }
 
     fun labOf(id: String): String? =
         OPENSRC_LAB_TO_ID.entries.firstOrNull { it.value == id }?.key
@@ -41,11 +46,8 @@ object CampusMapper {
         } catch (e: Exception) { null }
     }
 
-    /**
-     * @return 센서 목록, 쓸 수 있는 센서가 없으면 null.
-     * 같은 센서가 direct/mobile 로 두 번 나오면 time 이 최신인 항목만 쓴다(FR-SRV-04).
-     */
-    fun toSensors(items: List<MapItem>, nowMs: Long): List<MockSensor>? {
+    /** 같은 센서가 direct/mobile 로 두 번 나오면 time 이 최신인 항목만 쓴다(FR-SRV-04). 위치·온도가 없는 항목은 뺀다. */
+    private fun latestByLab(items: List<MapItem>): Map<String, Pair<MapItem, Long>> {
         val latest = HashMap<String, Pair<MapItem, Long>>()
         for (it in items) {
             val lab = normalizeLab(it.sensor) ?: continue
@@ -54,19 +56,18 @@ object CampusMapper {
             val old = latest[lab]
             if (old == null || t > old.second) latest[lab] = it to t
         }
-        if (latest.isEmpty()) return null
+        return latest
+    }
 
-        val minLat = latest.values.minOf { it.first.latitude!! }
-        val maxLat = latest.values.maxOf { it.first.latitude!! }
-        val minLon = latest.values.minOf { it.first.longitude!! }
-        val maxLon = latest.values.maxOf { it.first.longitude!! }
-        // 위도 1도와 경도 1도의 길이가 다르므로 경도에 cos(위도)를 곱해 모양을 맞춘다.
-        val kx = cos(Math.toRadians((minLat + maxLat) / 2))
-        val w = max(1e-9, (maxLon - minLon) * kx)
-        val h = max(1e-9, maxLat - minLat)
-        val scale = min((MAP_W - 2 * PAD) / w, (MAP_H - 2 * PAD) / h)
-        val offX = (MAP_W - w * scale) / 2
-        val offY = (MAP_H - h * scale) / 2
+    /** 센서 좌표 전체에 맞춘 위도·경도 → 지도 변환. 내 위치 점을 같은 지도에 찍는 데 쓴다. */
+    fun projection(items: List<MapItem>): MapProjection? =
+        MapProjection.fit(latestByLab(items).values.map { it.first.latitude!! to it.first.longitude!! })
+
+    /** @return 센서 목록, 쓸 수 있는 센서가 없으면 null. */
+    fun toSensors(items: List<MapItem>, nowMs: Long): List<MockSensor>? {
+        val latest = latestByLab(items)
+        if (latest.isEmpty()) return null
+        val proj = projection(items) ?: return null
 
         return latest.entries.sortedBy { it.key }.map { (lab, v) ->
             val (m, t) = v
@@ -79,10 +80,14 @@ object CampusMapper {
             MockSensor(
                 id = id, no = no, name = mock?.name ?: "센서 $no",
                 temp = m.temperature!!.toFloat(), hum = -1, d1h = 0f, staleHours = hours,
-                x = (offX + (m.longitude!! - minLon) * kx * scale).toFloat(),
-                y = (offY + (maxLat - m.latitude!!) * scale).toFloat(),
+                x = proj.x(m.longitude!!), y = proj.y(m.latitude!!),
                 co2 = m.co2 ?: -1,
                 bad = !Preprocessor.validTemp(m.temperature.toFloat()),
+                measuredAtMs = t.takeIf { it != Long.MIN_VALUE },
+                lat = m.latitude, lon = m.longitude,
+                // 오픈소스 센서 5대의 co2 는 eCO2(추정)이고 나머지는 실측 CO2 다.
+                co2Kind = if (OPENSRC_LAB_TO_ID.containsKey(lab)) "eCO2" else "CO2",
+                trendKnown = false,
             )
         }
     }

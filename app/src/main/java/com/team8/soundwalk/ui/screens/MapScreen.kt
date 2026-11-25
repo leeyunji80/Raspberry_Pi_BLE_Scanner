@@ -57,7 +57,9 @@ fun MapScreen(vm: AppViewModel) {
     val visible: (String) -> Boolean = { id -> filter == "all" || (filter == "heard") == (id in vm.heard) }
     val selected = (vm.sheet as? Sheet.SensorInfo)?.id
     val rows = campus.ranked.filter { visible(it.id) }
-    val me = vm.live?.takeIf { !it.real }?.let { campus.positionOnPath(it.dist) }
+    // 걷는 중이면 내 위치(GPS, MP-5)를, 데모 걷기면 가상 위치를 그린다. 위치를 못 얻으면 점을 숨긴다.
+    val gps = vm.myPosition
+    val me = if (vm.live?.real == true) gps?.let { it.x to it.y } else vm.live?.let { campus.positionOnPath(it.dist) }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 48.dp, bottom = 180.dp)) {
         item { Text("사운드 지도", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
@@ -75,11 +77,11 @@ fun MapScreen(vm: AppViewModel) {
                     Legend("못 들어 본 곳", filled = false)
                     Legend("오래된 데이터", filled = true, dim = true)
                 }
-                CampusMap(campus, vm.heard, selected = selected, visible = visible, me = me, onSelect = { vm.openSheet(Sheet.SensorInfo(it)) })
+                CampusMap(campus, vm.heard, selected = selected, visible = visible, me = me, levels = vm.live?.levels?.toMap().orEmpty(), meRadius = if (vm.live?.real == true) gps?.accuracyUnits ?: 0f else 0f, onSelect = { vm.openSheet(Sheet.SensorInfo(it)) })
             }
         }
         item {
-            Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("들어 본 센서", color = Sw.Text2, fontSize = 14.sp, modifier = Modifier.weight(1f))
                 Text("${vm.heard.size} / ${campus.sensors.size}", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }

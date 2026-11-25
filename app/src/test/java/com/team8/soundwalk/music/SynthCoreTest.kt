@@ -25,9 +25,19 @@ class SynthCoreTest {
         }
     }
 
-    @Test fun `센서가 없어도 작은 배경음이 난다`() {
-        val c = SynthCore(seed = 2).apply { genre = "ballad"; levels = emptyMap() }
-        assertTrue(rms(c, 6f) > 0.002f)
+    @Test fun `센서가 하나도 안 들리면 무음이다`() {
+        for (g in listOf("ballad", "hiphop", "jazz")) {
+            val c = SynthCore(seed = 2).apply { genre = g; levels = emptyMap() }
+            assertTrue("$g 에서 소리가 남", rms(c, 4f) < 0.001f)
+        }
+        val zero = SynthCore(seed = 2).apply { genre = "hiphop"; levels = mapOf("s1" to 0f) }
+        assertTrue(rms(zero, 4f) < 0.001f)
+    }
+
+    @Test fun `가까워질수록 점점 커진다`() {
+        fun loud(level: Float) = rms(SynthCore(seed = 6).apply { genre = "hiphop"; levels = mapOf("s1" to level) }, 4f)
+        assertTrue(loud(0.3f) > 0.001f)
+        assertTrue(loud(0.3f) < loud(1f))
     }
 
     @Test fun `센서에 가까울수록 소리가 커진다`() {
