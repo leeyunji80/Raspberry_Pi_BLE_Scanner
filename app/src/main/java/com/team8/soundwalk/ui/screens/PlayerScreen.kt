@@ -156,11 +156,12 @@ private fun WalkingPlayer(vm: AppViewModel) {
                     // 걷는 중 정보(WK-3): 이름, 온도, CO2/eCO2 와 종류, 순위, 신선도. 오픈소스 센서만 습도·AQI·TVOC 추가.
                     Card("지금 구역  ${zone.name}") {
                         Text(
-                            listOfNotNull(fmtTemp(zone.temp), zone.co2Text).joinToString("  ·  "),
+                            listOfNotNull(fmtTemp(zone.calibratedTemp), zone.co2Text).joinToString("  ·  "),
                             fontSize = 18.sp, fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            "센서 측정 ${fmtSensorTemp(zone.temp)} · 센서가 실제보다 약 ${com.team8.soundwalk.preprocess.Preprocessor.SENSOR_BIAS_C.toInt()}℃ 높게 재서 보정한 값이에요",
+                            "센서 측정 ${fmtSensorTemp(zone.temp)} · 보정 편차 ${"%.1f".format(com.team8.soundwalk.preprocess.SensorCalibration.offset(zone.id))}℃" +
+                                if (com.team8.soundwalk.preprocess.SensorCalibration.hasVerifiedOffset(zone.id)) "" else "(공통 추정)",
                             color = Sw.Text3, fontSize = 12.sp,
                         )
                         Text(campus.place(zoneId), color = Sw.Text2, fontSize = 13.sp)

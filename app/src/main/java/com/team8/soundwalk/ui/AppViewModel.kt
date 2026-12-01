@@ -43,6 +43,7 @@ import com.team8.soundwalk.mock.nearestOnPath
 import com.team8.soundwalk.mock.walkLevels
 import com.team8.soundwalk.mock.walkTitleFor
 import com.team8.soundwalk.mock.walkTrack
+import com.team8.soundwalk.music.HoldPolicy
 import com.team8.soundwalk.music.Music
 import com.team8.soundwalk.music.MusicInput
 import com.team8.soundwalk.music.MusicParams
@@ -123,7 +124,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var haptic by mutableStateOf(prefs.getBoolean("haptic", true)); private set
     var bluetoothOn by mutableStateOf(true); private set
     /** 센서 없이 화면을 시연하기 위한 데모 걷기(시뮬레이션). */
-    var demoMode by mutableStateOf(prefs.getBoolean("demo", true)); private set
+    /**
+     * 데모 걷기(센서 없이 가상 경로). 2026-12-01: 기본값을 true 에서 false 로 바꿨다.
+     * true 가 기본이면 처음 설치한 사용자가 걷기를 눌렀을 때 BLE 를 스캔하지 않는데도 가상 센서 음악이 났다.
+     */
+    var demoMode by mutableStateOf(prefs.getBoolean("demo", false)); private set
     /** 받은 센서 값을 서버로 보낼지. 운영 데이터 오염을 막으려고 처음 값은 꺼짐(팀 결정). */
     var upload by mutableStateOf(prefs.getBoolean("upload", false)); private set
 
@@ -200,6 +205,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val music = Music.get(app)
     private var playbackMusic = false
     private var musicTick = 0
+    /** 마지막으로 음악 변수를 보낸 구역. 구역이 바뀌면 1초를 기다리지 않고 바로 보낸다. */
+    private var paramZone: String? = null
     private val passLog = ArrayList<WalkPass>()
     private val segments = ArrayList<GenreSegment>()
     private val speedSamples = ArrayList<Float>()
@@ -368,6 +375,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playbackMusic = false
         live = Live(real = real)
         music.setHold(0f)
+        // 이전 걷기·미리 듣기의 변수가 첫 구역 소리에 섞이지 않게 기본값(0.5)으로 비운다.
+        paramZone = null
+        music.updateParams(emptyMap())
         music.start(genre)
         playerOpen = true
         lastZoneAnnounced = null; silentAnnounced = false
@@ -490,7 +500,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 실제 BLE 스냅샷(WalkState)을 같은 모양으로 바꾼다. 캠퍼스 센서 전부가 대상이다. */
     private fun realTick(l: Live, dt: Float): Live {
-        val snap = WalkState.snapshot.value ?: return l.copy(elapsed = l.elapsed + dt, levels = emptyList(), nearest = null)
+        // 서비스는 0.5초마다 스냅샷을 새로 낸다. 서비스가 시스템에 의해 끝나 마지막 스냅샷이 남아 있으면
+        // 그 음량으로 음악이 계속 나므로(2026-12-01 점검), [SNAPSHOT_MAX_AGE_MS] 보다 오래된 스냅샷은 없는 것으로 본다.
+        val snap = WalkState.snapshot.value?.takeIf { System.currentTimeMillis() - it.timestampMs <= SNAPSHOT_MAX_AGE_MS }
+            ?: return l.copy(elapsed = l.elapsed + dt, levels = emptyList(), nearest = null)
         val heardNow = snap.sensors.mapNotNull { st -> CampusMapper.campusIdOfBle(st.sensorId)?.let { it to st } }
         val levels = heardNow.filter { it.second.level > 0f }.map { (id, st) -> id to st.level }
         val values = heardNow.mapNotNull { (id, st) ->
@@ -518,8 +531,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val s = c.sensor(sensorId)
         val t = temp ?: smoother.temp(sensorId) ?: s.temp
         return MusicInput(
-            tempC = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(t), co2 = co2 ?: smoother.co2(sensorId) ?: s.co2.takeIf { it >= 0 },
-            diffC = t - c.average, d1hTemp = if (s.trendKnown) s.d1h else null, d1hCo2 = s.d1hCo2,
+            tempC = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(sensorId, t), co2 = co2 ?: smoother.co2(sensorId) ?: s.co2.takeIf { it >= 0 },
+            diffC = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(sensorId, t) - c.average, d1hTemp = if (s.trendKnown) s.d1h else null, d1hCo2 = s.d1hCo2,
             rank = if (s.usable) c.rank(sensorId) else (c.usableCount + 1) / 2, sensorCount = c.usableCount, dailyRange = s.dailyRange,
             stale = s.staleHours > 0 || s.bad, speedMps = speed, hour = hour,
         )
@@ -530,10 +543,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         music.start(genre)
         music.updateLevels(l.levels.toMap())
         val zone = l.zone
-        // 한 번 들은 구역은 센서가 끊겨도 작게 유지하고, 아직 아무것도 못 들었으면 무음이다(QR-01).
+        // 한 번 들은 구역은 센서가 끊겨도 잠시 작게 유지하고(센서 사이 빈 구간), 아직 아무것도 못 들었으면 무음이다(QR-01).
+        // 2026-12-01: 예전에는 유지 시간에 끝이 없어 센서에서 멀리 떠나도, 스캔이 멈춰도(서비스 오류·블루투스 꺼짐) 음악이 계속 났다.
+        // 이제 실제 걷기는 스캔이 돌고 있을 때만, 마지막으로 들은 뒤 [HoldPolicy.HOLD_MS] 동안만 유지하고 [HoldPolicy.HOLD_FADE_MS] 동안 줄여 끈다.
         val audible = l.levels.any { it.second > 0.02f }
-        music.setHold(if (zone != null && !audible) HOLD_LEVEL else 0f)
-        if (zone != null && musicTick++ % 5 == 0) {
+        val scanning = !l.real || (WalkState.running.value && bluetoothOn)
+        val since = l.lastHeardMs?.let { System.currentTimeMillis() - it }
+        music.setHold(if (zone != null && !audible && scanning) HoldPolicy.levelAfter(since) else 0f)
+        if (zone != null && (zone != paramZone || musicTick++ % 5 == 0)) {
+            paramZone = zone
             music.updateParams(MusicParams.of(inputFor(zone, l.speed, LocalTime.now().hour)))
         }
     }
@@ -554,7 +572,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> emptyList()
         }
         val idx = (p.position / t.duration * ids.size).toInt().coerceIn(0, maxOf(0, ids.size - 1))
-        val current = ids.getOrNull(idx) ?: c.ranked.first().id
+        val current = ids.getOrNull(idx) ?: c.ranked.firstOrNull()?.id ?: return
         music.setHold(0f)
         music.updateLevels(mapOf(current to 1f))
         if (t.id.startsWith("rule:")) {
@@ -629,7 +647,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
-        /** 센서가 끊긴 뒤 유지하는 마지막 구역 소리의 크기(QR-01, 초기 설계값) */
-        const val HOLD_LEVEL = 0.3f
+        /** 이보다 오래된 BLE 스냅샷은 버린다(서비스가 멈췄다는 뜻). 서비스 주기 0.5초의 여러 배. */
+        const val SNAPSHOT_MAX_AGE_MS = 3_000L
     }
 }

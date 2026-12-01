@@ -98,8 +98,8 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
                     Cover(CoverSpec(0, vm.genre, 20261113), Modifier.size(88.dp).clip(RoundedCornerShape(8.dp)))
                 }
                 Spacer(Modifier.height(16.dp))
-                Fact("가장 따뜻한 곳", tiedNames(campus, campus.warmest.temp), fmtTemp(campus.warmest.temp))
-                Fact("가장 추운 곳", tiedNames(campus, campus.coldest.temp), fmtTemp(campus.coldest.temp))
+                Fact("가장 따뜻한 곳", tiedNames(campus, campus.warmest.calibratedTemp), fmtTemp(campus.warmest.calibratedTemp))
+                Fact("가장 추운 곳", tiedNames(campus, campus.coldest.calibratedTemp), fmtTemp(campus.coldest.calibratedTemp))
                 campus.basisText()?.let { Text(it, color = Sw.Text3, fontSize = 12.sp) }
                 Spacer(Modifier.height(18.dp))
                 if (vm.live != null) {
@@ -149,7 +149,7 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
                         Cover(sensorCover(campus, s.id, vm.genre), Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)))
                         Spacer(Modifier.height(8.dp))
                         Text(s.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                        Meta(listOf(fmtTemp(s.temp), s.co2Text), size = 12)
+                        Meta(listOf(fmtTemp(s.calibratedTemp), s.co2Text), size = 12)
                     }
                 }
             }
@@ -193,7 +193,7 @@ private fun heroText(vm: AppViewModel): String {
     if (!c.real) return "캠퍼스 센서 값을\n불러오는 중이에요"
     val d = vm.yesterdayDiff
     return when {
-        d == null -> "지금 캠퍼스 평균\n약 ${"%.1f".format(com.team8.soundwalk.preprocess.Preprocessor.actualTemp(c.average))}℃예요"
+        d == null -> "지금 캠퍼스 평균\n약 ${"%.1f".format(c.average)}℃예요"
         kotlin.math.abs(d) < 0.05f -> "오늘 캠퍼스는\n어제와 비슷해요"
         d < 0 -> "오늘 캠퍼스는\n어제보다 ${"%.1f".format(-d)}℃ 추워요"
         else -> "오늘 캠퍼스는\n어제보다 ${"%.1f".format(d)}℃ 따뜻해요"
@@ -202,7 +202,7 @@ private fun heroText(vm: AppViewModel): String {
 
 /** 가장 따뜻한/추운 곳이 동률이면 이름 오름차순으로 최대 3곳, 나머지는 "외 N곳"(HM-2). */
 private fun tiedNames(c: com.team8.soundwalk.mock.Campus, temp: Float): String {
-    val names = c.sensors.filter { it.usable && it.temp == temp }.map { it.name }.sorted()
+    val names = c.sensors.filter { it.usable && it.calibratedTemp == temp }.map { it.name }.sorted()
     if (names.isEmpty()) return "-"
     return names.take(3).joinToString(", ") + if (names.size > 3) " 외 ${names.size - 3}곳" else ""
 }

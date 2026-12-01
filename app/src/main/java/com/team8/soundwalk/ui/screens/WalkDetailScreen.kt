@@ -41,6 +41,7 @@ import com.team8.soundwalk.mock.genreName
 import com.team8.soundwalk.mock.sensorTrack
 import com.team8.soundwalk.mock.walkCold
 import com.team8.soundwalk.mock.walkCover
+import com.team8.soundwalk.mock.walkCalibratedTemp
 import com.team8.soundwalk.mock.walkTemp
 import com.team8.soundwalk.mock.walkTrack
 import com.team8.soundwalk.mock.walkWarm
@@ -109,9 +110,9 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                 }
                 if (w.sensorIds.size > 1) item {
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                        Fact("가장 따뜻한 곳", campus.sensor(campus.walkWarm(w)).name, fmtTemp(campus.walkTemp(w, campus.walkWarm(w))))
+                        Fact("가장 따뜻한 곳", campus.sensor(campus.walkWarm(w)).name, fmtTemp(campus.walkCalibratedTemp(w, campus.walkWarm(w))))
                         // 값이 정상인 센서가 하나뿐이면 따뜻한 곳과 추운 곳이 같으므로 한 번만 보여 준다.
-                        if (campus.walkCold(w) != campus.walkWarm(w)) Fact("가장 추운 곳", campus.sensor(campus.walkCold(w)).name, fmtTemp(campus.walkTemp(w, campus.walkCold(w))))
+                        if (campus.walkCold(w) != campus.walkWarm(w)) Fact("가장 추운 곳", campus.sensor(campus.walkCold(w)).name, fmtTemp(campus.walkCalibratedTemp(w, campus.walkCold(w))))
                     }
                 }
                 item { SectionTitle("걸은 길", Modifier.padding(top = 12.dp)) }
@@ -139,7 +140,7 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                                 val hum = pass?.humidity?.let { "습도 ${it.toInt()}%" }
                                 Text(listOfNotNull(co2, hum, at).joinToString("  ·  ").ifEmpty { "기록된 값 없음" }, color = Sw.Text2, fontSize = 12.sp)
                             }
-                            Text(if (s.bad) "–" else fmtTemp(campus.walkTemp(w, sid)), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                            Text(if (s.bad) "–" else fmtTemp(campus.walkCalibratedTemp(w, sid)), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                         }
                     }
                 }

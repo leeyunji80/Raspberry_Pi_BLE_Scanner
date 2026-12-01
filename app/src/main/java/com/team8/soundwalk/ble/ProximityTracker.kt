@@ -29,10 +29,15 @@ class ProximityTracker(
     private var nearest: String? = null
 
     fun onAdvertisement(sensorId: String, rssi: Int, reading: SensorReading, nowMs: Long) {
+        onSignal(sensorId, rssi, nowMs)
+        onReading(reading, allowEqual = true)
+    }
+
+    /** 온도 이상값도 거리 신호는 보존하되 정상 측정값을 덮어쓰지 않는다. */
+    fun onSignal(sensorId: String, rssi: Int, nowMs: Long) {
         ids += sensorId
         filter.update(sensorId, rssi)
         lastSeen[sensorId] = nowMs
-        onReading(reading, allowEqual = true)
     }
 
     /** 서버 등 다른 출처의 측정값 반영. 더 최신 측정 시각만 채택. level 에는 영향 없음. */

@@ -133,8 +133,10 @@ private fun SensorInfo(vm: AppViewModel, id: String) {
     }
     Spacer(Modifier.height(12.dp))
     Info("측정 시각", s.measuredAtMs?.let { com.team8.soundwalk.mock.fmtMeasured(it) } ?: "알 수 없음")
-    Info("온도(실제 기온 추정)", if (s.bad) "–" else fmtTemp(s.temp))
-    if (!s.bad) Info("센서 측정값", fmtSensorTemp(s.temp) + " (보정 전, 약 ${com.team8.soundwalk.preprocess.Preprocessor.SENSOR_BIAS_C.toInt()}℃ 높게 잼)")
+    Info("온도(실제 기온 추정)", if (s.bad) "–" else fmtTemp(s.calibratedTemp))
+    if (!s.bad) Info("센서 측정값", fmtSensorTemp(s.temp) + if (com.team8.soundwalk.preprocess.SensorCalibration.hasVerifiedOffset(s.id))
+        " (보정 전, 편차 ${"%.1f".format(com.team8.soundwalk.preprocess.SensorCalibration.offset(s.id))}℃)"
+        else " (보정 전, 센서별 보정값이 없어 공통 추정 편차 ${"%.1f".format(com.team8.soundwalk.preprocess.SensorCalibration.DEFAULT_OFFSET)}℃)")
     Info(if (s.co2Kind == "eCO2") "eCO₂ (오픈소스 센서 추정값)" else "CO₂ (실측값)", if (s.co2 >= 0) "${s.co2}ppm" else "데이터 없음")
     Info("온도 순위", if (s.usable) "${campus.rank(id)}위 / ${campus.usableCount}곳 (1시간 안에 갱신된 센서 중)" else "– (1시간 넘게 갱신 없음)")
     Info("최근 1시간 온도 변화", if (s.trendKnown) "%+.1f℃".format(s.d1h) else "데이터 부족")
@@ -144,7 +146,7 @@ private fun SensorInfo(vm: AppViewModel, id: String) {
     }
     Spacer(Modifier.height(8.dp))
     Text("오늘 온도", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-    val today = campus.history(id)
+    val today = campus.history(id).map { com.team8.soundwalk.preprocess.Preprocessor.actualTemp(id, it) }
     if (campus.real && today.toSet().size <= 1) Text("데이터 부족", color = Sw.Text2, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
     else Sparkline(today)
     Spacer(Modifier.height(8.dp))

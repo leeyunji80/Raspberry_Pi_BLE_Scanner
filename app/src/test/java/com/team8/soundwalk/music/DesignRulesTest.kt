@@ -27,7 +27,8 @@ class DesignRulesTest {
     }
 
     @Test fun `빠르기는 장르 범위 안에서 걷는 속도를 따른다(SG-9)`() {
-        val expected = mapOf("ballad" to (60 to 80), "hiphop" to (85 to 95), "jazz" to (90 to 120), "pop" to (100 to 130), "indie" to (75 to 105))
+        // 2026-12-01 v2: 장르 연주 관행과 걷기 동기화 구간(106~130BPM)에 맞춰 조정(docs/음악엔진_설계.md 4절)
+        val expected = mapOf("ballad" to (62 to 76), "hiphop" to (84 to 96), "jazz" to (100 to 126), "pop" to (100 to 128), "indie" to (92 to 116))
         for ((g, range) in expected) {
             fun bpmAt(tempo: Float) = SynthCore().apply { genre = g; params = mapOf("tempo" to tempo) }.also { render(it, 0.1f) }.bpm()
             assertEquals(range.first.toDouble(), bpmAt(0f), 0.01)
@@ -49,7 +50,7 @@ class DesignRulesTest {
         render(c, 0.1f) // 첫 마디: 바로 적용
         assertEquals(0f, c.applied("temp"), 0.001f)
         c.params = mapOf("temp" to 1f)
-        val barSec = 8 * 30f / c.bpm().toFloat() // 8분음표 8칸
+        val barSec = 240f / c.bpm().toFloat() // 4박(16분음표 16칸)
         render(c, barSec * 1.05f)
         assertEquals(0.2f, c.applied("temp"), 0.001f)
     }

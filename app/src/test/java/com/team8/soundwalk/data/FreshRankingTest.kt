@@ -14,7 +14,7 @@ class FreshRankingTest {
         val c = Campus(listOf(s("x06", 14f, 0), s("x20", 10f, 0), s("x04", 5f, 4), s("x05", 5f, 23), s("x32", 73f, 2000, bad = true)), real = true)
         assertEquals("x06", c.warmest.id)
         assertEquals("x20", c.coldest.id)
-        assertEquals(12f, c.average, 0.001f)
+        assertEquals(4.35f, c.average, 0.001f)
         assertEquals(2, c.usableCount)
     }
 

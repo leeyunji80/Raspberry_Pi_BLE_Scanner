@@ -6,6 +6,8 @@ import com.team8.soundwalk.ble.ProximityTracker
 import com.team8.soundwalk.ble.RawAdvertisement
 import com.team8.soundwalk.ble.SensorRegistry
 import com.team8.soundwalk.domain.WalkSnapshot
+import com.team8.soundwalk.preprocess.Preprocessor
+import com.team8.soundwalk.preprocess.TemperatureSpikeFilter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.retryWhen
@@ -46,6 +48,7 @@ class BleSensorRepository(
     private val unknownReported = HashSet<String>()
 
     private val parser = AdvParser(registry)
+    private val tempFilter = TemperatureSpikeFilter()
 
     private sealed interface Event {
         data class Ad(val raw: RawAdvertisement) : Event
@@ -92,7 +95,20 @@ class BleSensorRepository(
         when (val r = parser.parse(raw.name, raw.mac, raw.rssi, raw.serviceData, raw.receivedAtMs)) {
             is AdvParser.Result.Ok -> {
                 matchedAds++
-                tracker.onAdvertisement(r.ad.sensorId, r.ad.rssi, r.ad.reading, r.ad.receivedAtMs)
+                val ad = r.ad
+                val reading = ad.reading
+                val decision = tempFilter.check(ad.sensorId, reading.measuredAtMs, ad.receivedAtMs, reading.tempC)
+                if (decision == TemperatureSpikeFilter.Result.SPIKE || decision == TemperatureSpikeFilter.Result.OUT_OF_RANGE) {
+                    tracker.onSignal(ad.sensorId, ad.rssi, ad.receivedAtMs)
+                    if (unknownReported.add("temp-rejected/${ad.sensorId}/$decision")) {
+                        onDiagnostic("온도 이상값 제외: ${ad.sensorId} ${reading.tempC}℃ ($decision)")
+                    }
+                    return
+                }
+                // CO2/eCO2 유효 범위를 벗어난 값도 음악·업로드용 측정값으로 넘기지 않는다.
+                // 정상 원시값만 유지하며 보정은 화면·음악 경로에서 따로 수행한다.
+                val validReading = reading.copy(eco2Ppm = reading.eco2Ppm.takeIf { Preprocessor.validEco2(it) })
+                tracker.onAdvertisement(ad.sensorId, ad.rssi, validReading, ad.receivedAtMs)
                 if (raw.viaFilter && unknownReported.add("filter-ok")) onDiagnostic("필터 스캔으로도 센서를 받았어요(화면을 꺼도 들려요): ${r.ad.sensorId}")
                 // 센서를 처음 들었을 때 한 번 남긴다(현장에서 형식·값 확인용).
                 if (unknownReported.add("ok/${r.ad.sensorId}")) {

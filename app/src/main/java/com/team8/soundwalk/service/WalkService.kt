@@ -153,6 +153,7 @@ class WalkService : Service() {
     override fun onDestroy() {
         scope.cancel()
         WalkState.setRunning(false)
+        WalkState.setSnapshot(null) // 시스템이 서비스를 끝낸 경우에도 마지막 음량이 남아 음악이 계속 나지 않게 한다
         super.onDestroy()
     }
 

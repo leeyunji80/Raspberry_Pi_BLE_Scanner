@@ -92,6 +92,8 @@ data class MockSensor(
      * 2026-11-25: 예전 기준(24시간 안)은 아침 7시 값과 한낮 값을 같이 비교해 가장 따뜻한/추운 곳 차이가 10℃ 넘게 벌어졌다.
      */
     val usable: Boolean get() = !bad && staleHours == 0
+    /** 비교·화면·음악용 온도. temp는 원시 측정값으로 보존한다. */
+    val calibratedTemp: Float get() = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(id, temp)
 
     /** 목록에 보여 줄 상태 문구. 정상이면 null. */
     val problemText: String? get() = when {
@@ -177,10 +179,10 @@ class Campus(
     /** 순위·평균에 쓰는 센서 수 */
     val usableCount: Int get() = good.size
     /** 쓸 수 있는 센서는 따뜻한 순, 멈췄거나 이상한 센서는 맨 뒤 */
-    val ranked = good.sortedByDescending { it.temp } + sensors.filter { it !in good }.sortedBy { it.staleHours }
-    val average = good.map { it.temp }.average().toFloat()
-    val warmest get() = good.maxBy { it.temp }
-    val coldest get() = good.minBy { it.temp }
+    val ranked = good.sortedByDescending { it.calibratedTemp } + sensors.filter { it !in good }.sortedBy { it.staleHours }
+    val average = good.map { it.calibratedTemp }.average().toFloat()
+    val warmest get() = good.maxBy { it.calibratedTemp }
+    val coldest get() = good.minBy { it.calibratedTemp }
 
     /** 서버 응답에 없는 센서(예: 꺼진 센서)는 목업 값으로 대신해 화면이 멈추지 않게 한다. */
     fun sensor(id: String): MockSensor = sensors.firstOrNull { it.id == id }
@@ -190,7 +192,7 @@ class Campus(
     fun rank(id: String): Int {
         val s = sensor(id)
         if (s !in good) return sensors.size
-        return good.count { it.temp > s.temp } + 1
+        return good.count { it.calibratedTemp > s.calibratedTemp } + 1
     }
 
     /** 순위로 정한 색 구간(0 차가움 … 5 따뜻함). */
@@ -244,8 +246,8 @@ fun fmtMeasured(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
     val f = java.text.SimpleDateFormat(if (sameDay) "HH:mm" else "M/d HH:mm", java.util.Locale.KOREA).apply { timeZone = zone }
     return f.format(java.util.Date(ms))
 }
-/** 화면에 보이는 온도: 센서 측정값을 보정한 실제 기온 추정값(FR-PRE-02). [v] 는 센서 측정값이다. */
-fun fmtTemp(v: Float) = "약 %.1f℃".format(com.team8.soundwalk.preprocess.Preprocessor.actualTemp(v))
+/** 화면용 온도 포맷. 이미 보정된 값만 전달한다(중복 보정 방지). */
+fun fmtTemp(v: Float) = "약 %.1f℃".format(v)
 /** 센서가 잰 그대로의 값(보정 전). 진단·설명용 */
 fun fmtSensorTemp(v: Float) = "%.1f℃".format(v)
 
@@ -295,9 +297,11 @@ val INITIAL_WALKS = listOf(
 fun Campus.walkTemp(w: Walk, sensorId: String) = w.passes.firstOrNull { it.sensorId == sensorId }?.temp ?: (sensor(sensorId).temp + w.offset)
 /** 걷기에서 지나간 센서 중 값이 정상이고 멈추지 않은 것만 계산에 쓴다(없으면 전부). */
 fun Campus.walkUsable(w: Walk) = w.sensorIds.filter { sensor(it).usable }.ifEmpty { w.sensorIds }
-fun Campus.walkAverage(w: Walk) = walkUsable(w).map { walkTemp(w, it) }.average().toFloat()
-fun Campus.walkWarm(w: Walk) = walkUsable(w).maxBy { walkTemp(w, it) }
-fun Campus.walkCold(w: Walk) = walkUsable(w).minBy { walkTemp(w, it) }
+fun Campus.walkCalibratedTemp(w: Walk, sensorId: String) =
+    com.team8.soundwalk.preprocess.Preprocessor.actualTemp(sensorId, walkTemp(w, sensorId))
+fun Campus.walkAverage(w: Walk) = walkUsable(w).map { walkCalibratedTemp(w, it) }.average().toFloat()
+fun Campus.walkWarm(w: Walk) = walkUsable(w).maxBy { walkCalibratedTemp(w, it) }
+fun Campus.walkCold(w: Walk) = walkUsable(w).minBy { walkCalibratedTemp(w, it) }
 fun Campus.walkCover(w: Walk, genre: String = w.genre) = CoverSpec(toneOfTemp(walkAverage(w)), genre, fnv(w.id))
 
 val DAY_NAMES = listOf("일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일")
@@ -324,13 +328,14 @@ fun Campus.meanings(sensorId: String, genre: String, offset: Float = 0f, tempOve
     fun inst(key: String) = rules.first { it.first == key }.second
     val s = sensor(sensorId)
     val temp = tempOverride ?: (s.temp + offset)
-    val diff = temp - average
+    val corrected = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(sensorId, temp)
+    val diff = corrected - average
     val rank = rank(sensorId)
     val total = usableCount
-    val step = min(4, max(0, (com.team8.soundwalk.preprocess.Preprocessor.actualTemp(temp) / 30f * 5).toInt())) // 실제 기온 추정 0~30℃ 5단계(SG-2)
+    val step = min(4, max(0, (corrected / 30f * 5).toInt())) // 실제 기온 추정 0~30℃ 5단계(SG-2)
     val tier = if (!s.usable || total <= 1) 1 else ((rank - 1) * 3 / total).coerceIn(0, 2) // 0 상, 1 중, 2 하(순위에서 빠지면 중)
     val out = mutableListOf(
-        Meaning("${inst("온도")} ${listOf("가장 낮음", "낮음", "가운데", "높음", "가장 높음")[step]}", "온도 ${fmtTemp(temp)}"),
+        Meaning("${inst("온도")} ${listOf("가장 낮음", "낮음", "가운데", "높음", "가장 높음")[step]}", "온도 ${fmtTemp(corrected)}"),
         Meaning(
             "${inst("캠퍼스 평균과의 차이")} " + when { diff > 0.5f -> "밝음"; diff < -0.5f -> "어두움"; else -> "중간" },
             if (abs(diff) < 0.05f) "캠퍼스 평균과 같음" else "캠퍼스 평균보다 ${"%.1f".format(abs(diff))}℃ ${if (diff < 0) "추움" else "따뜻함"}",

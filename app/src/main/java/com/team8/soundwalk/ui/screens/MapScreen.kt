@@ -111,7 +111,7 @@ fun MapScreen(vm: AppViewModel) {
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(if (s.bad) "–" else fmtTemp(s.temp), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    Text(if (s.bad) "–" else fmtTemp(s.calibratedTemp), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     if (s.usable && (!campus.real || campus.trends.containsKey(s.id))) Change(s.d1h)
                 }
             }

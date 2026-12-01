@@ -1,11 +1,14 @@
 package com.team8.soundwalk.music
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.os.Process
+import android.util.Log
 import kotlin.concurrent.thread
 
 /** 음악에 들어가는 현재 구역의 측정·파생 값(6.6절 "음악 생성 모듈에 들어가는 변수"). 모르면 null. */
@@ -80,9 +83,11 @@ object MusicParams {
 }
 
 /**
- * [SynthCore] 를 AudioTrack(22,050Hz mono PCM)으로 실시간 재생하는 엔진.
+ * [SynthCore] 를 AudioTrack(44,100Hz 스테레오 PCM)으로 실시간 재생하는 엔진.
+ * 악기 샘플(res/raw, [SampleManifest])은 만들 때 다른 스레드에서 읽어 넣는다. 다 읽기 전에는 합성음으로 소리 낸다.
  * 전화·다른 앱 때문에 오디오 포커스를 잃으면 [onFocusLost] 를 불러 앱이 일시정지하게 한다.
  * 포커스가 돌아와도 자동으로 다시 재생하지 않는다(사용자가 재개 버튼을 눌러야 한다).
+ * 알림음처럼 잠깐 줄이라는 요청(CAN_DUCK)은 [SynthCore.duck] 으로 줄였다가 포커스가 돌아오면 원래 크기로 되돌린다.
  */
 class SynthMusicEngine(private val context: Context) : MusicEngine {
     private val core = SynthCore(SAMPLE_RATE)
@@ -97,6 +102,21 @@ class SynthMusicEngine(private val context: Context) : MusicEngine {
     val isRunning get() = running
     val genre get() = core.genre
     val bpm get() = core.bpm()
+    /** 악기 샘플을 다 읽었는가 */
+    val samplesReady get() = core.bank != null
+
+    init {
+        thread(name = "samples", isDaemon = true) {
+            val res = context.resources
+            core.bank = runCatching {
+                SampleBank.load { name ->
+                    @SuppressLint("DiscouragedApi")
+                    val id = res.getIdentifier(name, "raw", context.packageName)
+                    if (id == 0) null else res.openRawResource(id)
+                }
+            }.onFailure { Log.w("Soundwalk", "악기 샘플을 읽지 못해 합성음으로 재생합니다", it) }.getOrNull()
+        }
+    }
 
     override fun start(genre: String) {
         core.genre = genre
@@ -105,33 +125,38 @@ class SynthMusicEngine(private val context: Context) : MusicEngine {
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(ATTRS)
             .setOnAudioFocusChangeListener { change ->
-                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                    core.muted = true
-                    onFocusLost?.invoke()
-                } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-                    core.volume *= 0.5f
+                when (change) {
+                    AudioManager.AUDIOFOCUS_LOSS, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                        core.muted = true
+                        onFocusLost?.invoke()
+                    }
+                    // 2026-12-01: 예전에는 volume 에 0.5 를 곱하기만 해서 알림이 올 때마다 소리가 반씩 줄고 돌아오지 않았다.
+                    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> core.duck = DUCK
+                    AudioManager.AUDIOFOCUS_GAIN -> core.duck = 1f
                 }
             }.build()
         am.requestAudioFocus(focus!!)
 
-        val min = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val min = AudioTrack.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
         val t = AudioTrack.Builder()
             .setAudioAttributes(ATTRS)
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(min, 4096) * 2)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+            .setBufferSizeInBytes(maxOf(min, BLOCK * 4) * 2)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
         track = t
         core.muted = false
+        core.duck = 1f
         running = true
         t.play()
         worker = thread(name = "synth", isDaemon = true) {
-            val f = FloatArray(BLOCK)
-            val s = ShortArray(BLOCK)
+            Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            val f = FloatArray(BLOCK * 2)
+            val s = ShortArray(BLOCK * 2)
             while (running) {
-                core.render(f, BLOCK)
-                for (i in 0 until BLOCK) s[i] = (f[i] * 32000f).toInt().coerceIn(-32768, 32767).toShort()
-                t.write(s, 0, BLOCK)
+                core.renderStereo(f, BLOCK)
+                for (i in s.indices) s[i] = (f[i] * 32000f).toInt().coerceIn(-32768, 32767).toShort()
+                t.write(s, 0, s.size)
             }
         }
     }
@@ -147,6 +172,7 @@ class SynthMusicEngine(private val context: Context) : MusicEngine {
         focus = null
         core.levels = emptyMap()
         core.hold = 0f
+        core.duck = 1f
     }
 
     override fun updateLevels(levels: Map<String, Float>) { core.levels = levels }
@@ -157,8 +183,10 @@ class SynthMusicEngine(private val context: Context) : MusicEngine {
     fun setHold(level: Float) { core.hold = level }
 
     private companion object {
-        const val SAMPLE_RATE = 22050
+        const val SAMPLE_RATE = 44100
         const val BLOCK = 1024
+        /** 알림음이 겹칠 때 줄이는 배율(약 -9dB) */
+        const val DUCK = 0.35f
         val ATTRS: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
     }

@@ -82,6 +82,8 @@ fun SettingsScreen(vm: AppViewModel) {
             Setting(Icons.Filled.Replay, "처음 화면 다시 보기", onClick = vm::restartOnboarding) {
                 Icon(Icons.Filled.ChevronRight, null, tint = Sw.Text3, modifier = Modifier.size(20.dp))
             }
+            // 악기 샘플 출처(docs/CREDITS_audio.md). jRhodes 원본은 CC BY 4.0 이라 앱 안에 표기한다.
+            Hint("악기 소리: Electric piano samples from jRhodes3d by Jeff Learman (CC BY 4.0). VCSL, VSCO 2 CE, Virtuosity Drums, Swirly Drums, Growlybass, D. Smolken double bass, stargate-sample-pack (CC0).")
         }
     }
 }

@@ -29,15 +29,8 @@ object Preprocessor {
     const val ECO2_MAX = 10_000
     private const val DAY_MS = 24 * 3_600_000L
 
-    /**
-     * 센서 공통 편향(FR-PRE-02, 고정 보정). 7주차 수업 자료: 캠퍼스 센서는 함체 발열로 기상청보다 약 +7℃ 높게 잰다
-     * (밤 +6.5~7℃, 낮 최대 +9.9℃). 2026-11-25 현장에서도 센서 12℃ / 기상청 청주 4℃ 로 같은 경향이었다.
-     * 센서별 보정표(밤 0~6시 평균 − 기상청)는 추후 과제이며, 그때 이 값을 센서별 값으로 바꾼다.
-     */
-    const val SENSOR_BIAS_C = 7f
-
-    /** 센서 측정값 → 실제 기온 추정. 화면 표시와 음악 음역에 쓴다. 업로드에는 원시값을 그대로 보낸다. */
-    fun actualTemp(raw: Float): Float = raw - SENSOR_BIAS_C
+    /** DP-2 센서별 보정. 원시값은 기존 업로드 경로에서 그대로 보존한다. */
+    fun actualTemp(sensorId: String, raw: Float): Float = SensorCalibration.corrected(sensorId, raw)
 
     /** FR-PRE-01 범위 검사. 센서 편향(+7℃)을 포함한 원시값 기준. */
     fun validTemp(t: Float?) = t != null && t in TEMP_MIN..TEMP_MAX

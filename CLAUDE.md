@@ -23,6 +23,6 @@
 ## 구조 요약
 - `ble/` 스캔(필터+무필터 동시)·패킷 해석(opensrc 13바이트 이상, 연구실 센서 4/8바이트)·근접도
 - `data/` 서버 지도→센서(`CampusMapper`), 이력 캐시, 업로드 큐, `SensorRepository`(스냅샷)
-- `music/` `MusicEngine` 인터페이스 + 기본 신시사이저(`SynthCore`). 박종은 님 변환 알고리즘이 오면 여기를 교체
+- `music/` `MusicEngine` 인터페이스 + 음악 엔진 v2(`SynthCore`: 장르 작곡 규칙, `Harmony`, 샘플 `SampleBank`+`res/raw`, `Reverb`, `HoldPolicy`). 설계·근거는 `docs/음악엔진_설계.md`, 샘플 출처는 `docs/CREDITS_audio.md`(CC0 만, 새 샘플도 라이선스 확인 후 `tools/fetch_samples.py` 로)
 - `ui/` Compose 화면, `AppViewModel`(걷기·재생·음악 구동)
 - 설계 문서: `docs/설계문서/` (11/23 제출본 이후 계속 수정 중)
