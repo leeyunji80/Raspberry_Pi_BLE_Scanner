@@ -76,8 +76,6 @@ fun SettingsScreen(vm: AppViewModel) {
             Setting(Icons.Filled.Sensors, "센서 수신 상태", onClick = { vm.push(Page.Diagnostics) }) {
                 Icon(Icons.Filled.ChevronRight, null, tint = Sw.Text3, modifier = Modifier.size(20.dp))
             }
-            Group("개발")
-            Setting(Icons.Filled.Bluetooth, "데모 걷기 (센서 없이)") { SwSwitch(vm.demoMode, "데모 걷기", vm::changeDemoMode) }
             Group("앱")
             Setting(Icons.Filled.Replay, "처음 화면 다시 보기", onClick = vm::restartOnboarding) {
                 Icon(Icons.Filled.ChevronRight, null, tint = Sw.Text3, modifier = Modifier.size(20.dp))

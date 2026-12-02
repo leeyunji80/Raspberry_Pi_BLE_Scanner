@@ -53,7 +53,6 @@ import com.team8.soundwalk.mock.fmtTemp
 import com.team8.soundwalk.mock.fmtSensorTemp
 import com.team8.soundwalk.mock.genreName
 import com.team8.soundwalk.mock.meanings
-import com.team8.soundwalk.mock.positionOnPath
 import com.team8.soundwalk.mock.sensorCover
 import com.team8.soundwalk.ui.AppViewModel
 import com.team8.soundwalk.ui.Sheet
@@ -118,7 +117,7 @@ private fun WalkingPlayer(vm: AppViewModel) {
                 SwIconButton(Icons.Filled.KeyboardArrowDown, "걷는 중 화면 내리기", { vm.changePlayerOpen(false) }, size = 28.dp)
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        (if (live.paused) "잠시 멈춤" else "걷는 중") + if (live.real) "" else " · 데모",
+                        if (live.paused) "잠시 멈춤" else "걷는 중",
                         color = Sw.Text2, fontSize = 12.sp,
                     )
                     Text(fmtClock(live.elapsed), fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.semantics { contentDescription = "걸은 시간 ${fmtClock(live.elapsed)}" })
@@ -156,7 +155,7 @@ private fun WalkingPlayer(vm: AppViewModel) {
                     // 걷는 중 정보(WK-3): 이름, 온도, CO2/eCO2 와 종류, 순위, 신선도. 오픈소스 센서만 습도·AQI·TVOC 추가.
                     Card("지금 구역  ${zone.name}") {
                         Text(
-                            listOfNotNull(fmtTemp(zone.calibratedTemp), zone.co2Text).joinToString("  ·  "),
+                            listOfNotNull(com.team8.soundwalk.mock.fmtAroundTemp(campus.aroundTemp(zoneId)), zone.co2Text).joinToString("  ·  "),
                             fontSize = 18.sp, fontWeight = FontWeight.Bold,
                         )
                         Text(
@@ -168,7 +167,7 @@ private fun WalkingPlayer(vm: AppViewModel) {
                         Text(
                             when {
                                 zone.problemText != null -> zone.problemText!!
-                                live.real && live.nearest == zoneId -> "방금 받은 값"
+                                live.nearest == zoneId -> "방금 받은 값"
                                 else -> "서버 최신 값"
                             },
                             color = Sw.Text3, fontSize = 12.sp,
@@ -193,8 +192,8 @@ private fun WalkingPlayer(vm: AppViewModel) {
                     val gps = vm.myPosition
                     CampusMap(
                         campus, vm.heard, path = null,
-                        me = if (live.real) gps?.let { it.x to it.y } else campus.positionOnPath(live.dist),
-                        levels = live.levels.toMap(), meRadius = if (live.real) gps?.accuracyUnits ?: 0f else 0f,
+                        me = gps?.let { it.x to it.y },
+                        levels = live.levels.toMap(), meRadius = gps?.accuracyUnits ?: 0f,
                     )
                 }
                 Text(

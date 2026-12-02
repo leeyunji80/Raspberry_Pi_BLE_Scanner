@@ -69,8 +69,7 @@ fun DiagnosticsScreen(vm: AppViewModel) {
                         )
                     } else {
                         Text(
-                            if (vm.demoMode) "설정에서 '데모 걷기'를 끄고 걷기를 시작하면 실제 센서가 여기에 나타나요"
-                            else "걷기를 시작하면 가까운 센서가 여기에 나타나요",
+                            "걷기를 시작하면 가까운 센서가 여기에 나타나요",
                             color = Sw.Text2, fontSize = 13.sp,
                         )
                     }

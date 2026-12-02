@@ -154,8 +154,13 @@ class Campus(
     val real: Boolean = false,
     /** 센서별 최근 온도 흐름(이력 API, 오래된 것부터) */
     val trends: Map<String, List<Float>> = emptyMap(),
+    /** 캠퍼스의 실제 바깥 기온(기준 기온, 기상 데이터). 모르면 null */
+    val refTemp: Float? = null,
 ) {
-    /** 지금 갱신 중인 센서. 없으면(밤사이 서버 정지 등) 하루 안의 값, 그것도 없으면 정상 값 전부로 대신한다. */
+    /**
+     * 지금 갱신 중인 센서. 없으면(밤사이 서버 정지 등) 계산이 멈추지 않도록 하루 안의 값 등으로 대신하지만,
+     * 그 값은 "지금 온도"가 아니므로 화면은 [hasFresh] 를 보고 온도를 숨긴다.
+     */
     private val good = sensors.filter { it.usable }
         .ifEmpty { sensors.filter { !it.bad && it.staleHours < 24 } }
         .ifEmpty { sensors.filter { !it.bad } }
@@ -176,8 +181,21 @@ class Campus(
         return head + span
     }
 
+    /**
+     * 센서 주변의 실제 기온 추정(방법 A, 2026-12-02 팀 결정).
+     * 주변 온도 = 기준 기온 + (이 센서의 보정 온도 − 캠퍼스 센서 보정 온도 평균).
+     * 센서 공통의 발열·햇빛 편향은 평균을 빼면 사라지고, 센서 사이의 차이(그늘·양지 등)만 남는다.
+     * 기준 기온을 모르면 센서 보정 온도를 그대로 쓴다.
+     */
+    fun aroundOf(calibrated: Float): Float = refTemp?.let { it + (calibrated - average) } ?: calibrated
+    fun aroundTemp(id: String): Float = aroundOf(sensor(id).calibratedTemp)
+    /** 캠퍼스 평균 주변 기온(= 기준 기온). 기준 기온을 모르면 센서 보정 평균 */
+    val aroundAverage: Float get() = refTemp ?: average
+
     /** 순위·평균에 쓰는 센서 수 */
     val usableCount: Int get() = good.size
+    /** 1시간 안에 실제로 측정된 센서가 하나라도 있는지. 없으면 홈·지도에 온도를 보여 주지 않는다. */
+    val hasFresh: Boolean get() = real && sensors.any { it.usable }
     /** 쓸 수 있는 센서는 따뜻한 순, 멈췄거나 이상한 센서는 맨 뒤 */
     val ranked = good.sortedByDescending { it.calibratedTemp } + sensors.filter { it !in good }.sortedBy { it.staleHours }
     val average = good.map { it.calibratedTemp }.average().toFloat()
@@ -232,7 +250,7 @@ class Campus(
                 co2 = v.co2 ?: s.co2, co2Kind = v.co2Kind ?: s.co2Kind, aqi = v.aqi ?: s.aqi, tvoc = v.tvoc ?: s.tvoc,
                 staleHours = 0, bad = false, measuredAtMs = System.currentTimeMillis(),
             )
-        }, real, trends)
+        }, real, trends, refTemp)
     }
 }
 
@@ -250,6 +268,10 @@ fun fmtMeasured(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
 fun fmtTemp(v: Float) = "약 %.1f℃".format(v)
 /** 센서가 잰 그대로의 값(보정 전). 진단·설명용 */
 fun fmtSensorTemp(v: Float) = "%.1f℃".format(v)
+/** 주변 실제 기온으로 환산한 값(센서 함체 발열 편향을 뺌) */
+fun fmtAroundTemp(v: Float) = "주변 약 %.1f℃".format(v)
+/** 센서가 잰 값 표시용 짧은 문구 */
+fun fmtMeasuredTemp(v: Float) = "센서 측정 %.1f℃".format(v)
 
 /** 온도 → 색 구간(프로토타입 `ae`). */
 fun toneOfTemp(t: Float) = max(0, min(5, floor((t - 3f) / 9f * 6f).toInt()))
@@ -332,10 +354,11 @@ fun Campus.meanings(sensorId: String, genre: String, offset: Float = 0f, tempOve
     val diff = corrected - average
     val rank = rank(sensorId)
     val total = usableCount
-    val step = min(4, max(0, (corrected / 30f * 5).toInt())) // 실제 기온 추정 0~30℃ 5단계(SG-2)
+    val around = aroundOf(corrected)
+    val step = min(4, max(0, (around / 30f * 5).toInt())) // 주변 기온 0~30℃ 5단계(SG-2)
     val tier = if (!s.usable || total <= 1) 1 else ((rank - 1) * 3 / total).coerceIn(0, 2) // 0 상, 1 중, 2 하(순위에서 빠지면 중)
     val out = mutableListOf(
-        Meaning("${inst("온도")} ${listOf("가장 낮음", "낮음", "가운데", "높음", "가장 높음")[step]}", "온도 ${fmtTemp(corrected)}"),
+        Meaning("${inst("온도")} ${listOf("가장 낮음", "낮음", "가운데", "높음", "가장 높음")[step]}", "주변 온도 ${fmtTemp(around)}"),
         Meaning(
             "${inst("캠퍼스 평균과의 차이")} " + when { diff > 0.5f -> "밝음"; diff < -0.5f -> "어두움"; else -> "중간" },
             if (abs(diff) < 0.05f) "캠퍼스 평균과 같음" else "캠퍼스 평균보다 ${"%.1f".format(abs(diff))}℃ ${if (diff < 0) "추움" else "따뜻함"}",
@@ -387,20 +410,6 @@ fun soundtrackTrack(genre: String) = Track(
     CoverSpec(6, genre, 7), genre,
 )
 
-// ───────── 걷기(라이브) ─────────
-/** 걷는 길: 테니스장 건너편 → 도서관 뒷편 (프로토타입 `Se`). */
-val WALK_PATH = listOf("s5", "s4", "s2", "s3", "s1")
-const val WALK_LENGTH = 400f
-const val WALK_SPEED = 6.5f
-
-fun walkLevels(dist: Float) = WALK_PATH.mapIndexed { i, id -> id to max(0f, 1 - abs(dist - i * 100f) / 100f) }
-fun nearestOnPath(dist: Float) = WALK_PATH[(Math.round(dist / 100f)).coerceIn(0, WALK_PATH.size - 1)]
-fun Campus.positionOnPath(dist: Float): Pair<Float, Float> {
-    val t = (dist / 100f).coerceIn(0f, (WALK_PATH.size - 1).toFloat())
-    val i = min(WALK_PATH.size - 2, floor(t).toInt())
-    val a = sensor(WALK_PATH[i]); val b = sensor(WALK_PATH[i + 1]); val f = t - i
-    return (a.x + (b.x - a.x) * f) to (a.y + (b.y - a.y) * f)
-}
 
 // ───────── 랩드 ─────────
 data class WrappedStats(

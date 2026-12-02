@@ -99,7 +99,10 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                             SwIconButton(Icons.Filled.Share, "공유", { vm.openSheet(Sheet.Share(w.title, "${fmtDate(w.date)} ${genreName(w.genre)}", cover)) })
                             SwIconButton(Icons.Filled.MoreVert, "걷기 메뉴", { vm.openSheet(Sheet.WalkMenu(w.id)) })
                             Box(Modifier.weight(1f))
-                            RoundButton(
+                            if (w.sensorIds.isEmpty()) {
+                                // 들은 센서가 없으면 요약 음악을 만들 수 없다(예외 처리: '기록 없음').
+                                Text("요약 음악 없음", color = Sw.Text3, fontSize = 13.sp)
+                            } else RoundButton(
                                 if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 if (playing) "일시정지" else "30초 요약 듣기",
                                 { if (current) vm.toggle() else vm.play(listOf(campus.walkTrack(w))) },

@@ -133,7 +133,7 @@ private fun SensorInfo(vm: AppViewModel, id: String) {
     }
     Spacer(Modifier.height(12.dp))
     Info("측정 시각", s.measuredAtMs?.let { com.team8.soundwalk.mock.fmtMeasured(it) } ?: "알 수 없음")
-    Info("온도(실제 기온 추정)", if (s.bad) "–" else fmtTemp(s.calibratedTemp))
+    Info("주변 온도(바깥 기온 + 센서 차이)", if (s.bad) "–" else fmtTemp(campus.aroundTemp(id)))
     if (!s.bad) Info("센서 측정값", fmtSensorTemp(s.temp) + if (com.team8.soundwalk.preprocess.SensorCalibration.hasVerifiedOffset(s.id))
         " (보정 전, 편차 ${"%.1f".format(com.team8.soundwalk.preprocess.SensorCalibration.offset(s.id))}℃)"
         else " (보정 전, 센서별 보정값이 없어 공통 추정 편차 ${"%.1f".format(com.team8.soundwalk.preprocess.SensorCalibration.DEFAULT_OFFSET)}℃)")

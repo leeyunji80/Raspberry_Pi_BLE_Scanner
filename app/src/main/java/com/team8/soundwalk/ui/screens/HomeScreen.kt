@@ -63,7 +63,8 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
     val recent = vm.walks.take(6)
     val allWalkTracks = vm.walks.map { campus.walkTrack(it) }
     // 멈췄거나 값이 이상한 센서는 카드에서 뺀다.
-    val cardSensors = campus.ranked.filter { it.usable }
+    // 1시간 안에 실제로 측정된 서버 값만 카드로 보여 준다(예시 값·오래된 값 제외).
+    val cardSensors = if (campus.real) campus.ranked.filter { it.usable } else emptyList()
     val sensorTracks = cardSensors.map { campus.sensorTrack(it, vm.genre) }
     val hero = toneColors(0)
 
@@ -98,9 +99,23 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
                     Cover(CoverSpec(0, vm.genre, 20261113), Modifier.size(88.dp).clip(RoundedCornerShape(8.dp)))
                 }
                 Spacer(Modifier.height(16.dp))
-                Fact("가장 따뜻한 곳", tiedNames(campus, campus.warmest.calibratedTemp), fmtTemp(campus.warmest.calibratedTemp))
-                Fact("가장 추운 곳", tiedNames(campus, campus.coldest.calibratedTemp), fmtTemp(campus.coldest.calibratedTemp))
+                if (campus.hasFresh) {
+                    Fact("가장 따뜻한 곳", tiedNames(campus, campus.warmest.calibratedTemp), fmtTemp(campus.aroundTemp(campus.warmest.id)), com.team8.soundwalk.mock.fmtMeasuredTemp(campus.warmest.temp))
+                    Fact("가장 추운 곳", tiedNames(campus, campus.coldest.calibratedTemp), fmtTemp(campus.aroundTemp(campus.coldest.id)), com.team8.soundwalk.mock.fmtMeasuredTemp(campus.coldest.temp))
+                } else {
+                    // 예시 값이나 오래된 값을 "지금 온도"처럼 보여 주지 않는다.
+                    Text(
+                        if (!campus.real) "서버에서 센서 값을 받으면 가장 따뜻한 곳과 추운 곳을 보여 드려요" else "지금 1시간 안에 갱신된 센서가 없어요",
+                        color = Sw.Text2, fontSize = 14.sp, modifier = Modifier.padding(vertical = 10.dp),
+                    )
+                }
                 campus.basisText()?.let { Text(it, color = Sw.Text3, fontSize = 12.sp) }
+                // 주변 온도를 어떻게 구했는지 밝힌다(기준 기온 + 센서 사이의 차이).
+                Text(
+                    vm.refTemp?.let { "주변 온도 = 바깥 기온 ${"%.1f".format(it.tempC)}℃(${it.source} ${it.time.substringAfter('T')}) + 센서 사이의 차이" }
+                        ?: "바깥 기온을 받지 못해 센서 보정값으로 추정했어요",
+                    color = Sw.Text3, fontSize = 12.sp,
+                )
                 Spacer(Modifier.height(18.dp))
                 if (vm.live != null) {
                     PrimaryButton("걷는 중 화면 열기", Modifier.fillMaxWidth(), Icons.Filled.DirectionsWalk) { vm.changePlayerOpen(true) }
@@ -141,7 +156,13 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
                 Text("지도 보기", color = Sw.Text2, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable { vm.changeTab(Tab.MAP) })
             }
         }
-        item {
+        if (cardSensors.isEmpty()) item {
+            Text(
+                if (!campus.real) "서버에서 센서 값을 받는 중이에요" else "지금 1시간 안에 갱신된 센서가 없어요",
+                color = Sw.Text2, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        }
+        if (cardSensors.isNotEmpty()) item {
             LazyRow(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(cardSensors.size) { i ->
                     val s = cardSensors[i]
@@ -149,7 +170,15 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
                         Cover(sensorCover(campus, s.id, vm.genre), Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)))
                         Spacer(Modifier.height(8.dp))
                         Text(s.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                        Meta(listOf(fmtTemp(s.calibratedTemp), s.co2Text), size = 12)
+                        // 카드 폭이 좁아 한 줄에 넣으면 CO2 값이 잘린다 → 온도와 CO2 를 두 줄로
+                        // 주변 실제 기온(환산)과 센서가 잰 값을 함께 보여 준다.
+                        Text(com.team8.soundwalk.mock.fmtAroundTemp(campus.aroundTemp(s.id)), color = Sw.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(com.team8.soundwalk.mock.fmtMeasuredTemp(s.temp), color = Sw.Text3, fontSize = 11.sp, maxLines = 1)
+                        s.co2Text?.let { Text(it, color = Sw.Text2, fontSize = 12.sp, maxLines = 1) }
+                        s.measuredAtMs?.let { at ->
+                            val t = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalTime()
+                            Text("%02d:%02d 측정".format(t.hour, t.minute), color = Sw.Text3, fontSize = 11.sp)
+                        }
                     }
                 }
             }
@@ -179,11 +208,15 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
 }
 
 @Composable
-private fun Fact(label: String, place: String, temp: String) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Fact(label: String, place: String, temp: String, measured: String? = null) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = Sw.Text2, fontSize = 14.sp, modifier = Modifier.weight(1f))
         Text(place, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        Text(temp, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, modifier = Modifier.padding(start = 12.dp))
+        Column(Modifier.padding(start = 12.dp), horizontalAlignment = Alignment.End) {
+            // 위: 주변 실제 기온(환산), 아래: 센서가 잰 값
+            Text(temp, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+            if (measured != null) Text(measured, color = Sw.Text3, fontSize = 11.sp)
+        }
     }
 }
 
@@ -193,7 +226,7 @@ private fun heroText(vm: AppViewModel): String {
     if (!c.real) return "캠퍼스 센서 값을\n불러오는 중이에요"
     val d = vm.yesterdayDiff
     return when {
-        d == null -> "지금 캠퍼스 평균\n약 ${"%.1f".format(c.average)}℃예요"
+        d == null -> "지금 캠퍼스 평균\n약 ${"%.1f".format(c.aroundAverage)}℃예요"
         kotlin.math.abs(d) < 0.05f -> "오늘 캠퍼스는\n어제와 비슷해요"
         d < 0 -> "오늘 캠퍼스는\n어제보다 ${"%.1f".format(-d)}℃ 추워요"
         else -> "오늘 캠퍼스는\n어제보다 ${"%.1f".format(d)}℃ 따뜻해요"
