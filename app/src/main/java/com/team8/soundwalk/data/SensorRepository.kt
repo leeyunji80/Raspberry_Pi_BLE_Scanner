@@ -99,7 +99,7 @@ class BleSensorRepository(
                 val reading = ad.reading
                 val decision = tempFilter.check(ad.sensorId, reading.measuredAtMs, ad.receivedAtMs, reading.tempC)
                 if (decision == TemperatureSpikeFilter.Result.SPIKE || decision == TemperatureSpikeFilter.Result.OUT_OF_RANGE) {
-                    tracker.onSignal(ad.sensorId, ad.rssi, ad.receivedAtMs)
+                    tracker.onRejectedTemperature(ad.sensorId, ad.rssi, ad.receivedAtMs, reading.measuredAtMs)
                     if (unknownReported.add("temp-rejected/${ad.sensorId}/$decision")) {
                         onDiagnostic("온도 이상값 제외: ${ad.sensorId} ${reading.tempC}℃ ($decision)")
                     }

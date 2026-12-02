@@ -21,14 +21,14 @@ class TemperatureSpikeFilter(
     private val states = HashMap<String, State>()
 
     fun check(id: String, measuredAtMs: Long, receivedAtMs: Long, temp: Float?): Result {
+        if (temp == null) return Result.MISSING
+        if (!Preprocessor.validTemp(temp)) return Result.OUT_OF_RANGE
         val state = states.getOrPut(id) { State() }
         if (state.lastSampleAt == measuredAtMs) return state.lastResult
         if (state.lastAcceptedAt?.let { receivedAtMs - it > resetAfterMs } == true) {
             state.recent.clear()
         }
         val result = when {
-            temp == null -> Result.MISSING
-            !Preprocessor.validTemp(temp) -> Result.OUT_OF_RANGE
             Preprocessor.isSpike(temp, state.recent.toList()) -> Result.SPIKE
             else -> {
                 state.recent.addLast(temp)

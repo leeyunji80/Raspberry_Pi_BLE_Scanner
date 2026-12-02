@@ -39,7 +39,7 @@ class CalibrationTest {
         val verified = MockSensor("x04", "04", "A", 12f, -1, 0f, 0, 0f, 0f)   // 편차 5.3
         val unverified = MockSensor("x05", "05", "B", 12f, -1, 0f, 0, 0f, 0f) // 공통 6.6
         val c = Campus(listOf(verified, unverified), real = true)
-        assertEquals("x04", c.warmest.id)
+        assertEquals("x04", c.warmest?.id)
         assertEquals(1.3f, verified.calibratedTemp - unverified.calibratedTemp, 0.001f)
     }
 
@@ -47,7 +47,7 @@ class CalibrationTest {
         val a = MockSensor("x01", "01", "A", 12f, -1, 0f, 0, 0f, 0f)
         val b = MockSensor("x04", "04", "B", 11f, -1, 0f, 0, 0f, 0f)
         val c = Campus(listOf(a, b), real = true)
-        assertEquals("x04", c.warmest.id)
+        assertEquals("x04", c.warmest?.id)
         assertEquals(5.05f, c.average, 0.001f)
         assertEquals(12f, a.temp, 0.001f)
     }

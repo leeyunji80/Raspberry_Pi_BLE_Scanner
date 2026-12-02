@@ -99,9 +99,11 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
                     Cover(CoverSpec(0, vm.genre, 20261113), Modifier.size(88.dp).clip(RoundedCornerShape(8.dp)))
                 }
                 Spacer(Modifier.height(16.dp))
-                if (campus.hasFresh) {
-                    Fact("가장 따뜻한 곳", tiedNames(campus, campus.warmest.calibratedTemp), fmtTemp(campus.aroundTemp(campus.warmest.id)), com.team8.soundwalk.mock.fmtMeasuredTemp(campus.warmest.temp))
-                    Fact("가장 추운 곳", tiedNames(campus, campus.coldest.calibratedTemp), fmtTemp(campus.aroundTemp(campus.coldest.id)), com.team8.soundwalk.mock.fmtMeasuredTemp(campus.coldest.temp))
+                val warmest = campus.warmest
+                val coldest = campus.coldest
+                if (campus.hasFresh && warmest != null && coldest != null) {
+                    Fact("가장 따뜻한 곳", tiedNames(campus, warmest.calibratedTemp), fmtTemp(campus.aroundTemp(warmest.id)), com.team8.soundwalk.mock.fmtMeasuredTemp(warmest.temp))
+                    Fact("가장 추운 곳", tiedNames(campus, coldest.calibratedTemp), fmtTemp(campus.aroundTemp(coldest.id)), com.team8.soundwalk.mock.fmtMeasuredTemp(coldest.temp))
                 } else {
                     // 예시 값이나 오래된 값을 "지금 온도"처럼 보여 주지 않는다.
                     Text(
@@ -226,7 +228,9 @@ private fun heroText(vm: AppViewModel): String {
     if (!c.real) return "캠퍼스 센서 값을\n불러오는 중이에요"
     val d = vm.yesterdayDiff
     return when {
-        d == null -> "지금 캠퍼스 평균\n약 ${"%.1f".format(c.aroundAverage)}℃예요"
+        d == null && !c.hasFresh -> c.refTemp?.let { "외부 기준 기온\n${fmtTemp(it)}" }
+            ?: "비교 가능한 최신 온도 데이터 없음"
+        d == null -> "지금 캠퍼스 평균\n${fmtTemp(c.aroundAverage)}예요"
         kotlin.math.abs(d) < 0.05f -> "오늘 캠퍼스는\n어제와 비슷해요"
         d < 0 -> "오늘 캠퍼스는\n어제보다 ${"%.1f".format(-d)}℃ 추워요"
         else -> "오늘 캠퍼스는\n어제보다 ${"%.1f".format(d)}℃ 따뜻해요"

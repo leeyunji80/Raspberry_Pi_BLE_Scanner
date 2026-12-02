@@ -28,6 +28,7 @@ class SnapshotUploader(
         if (!enabled() || paused()) return
         val now = clock()
         for (state in snap.sensors) {
+            if (state.temperatureRejected) continue
             val r = state.reading ?: continue
             if (r.source != Source.BLE) continue
             // opensrc 는 BLE 이름이 아니라 연구실 이름(sensor 07)으로, 연구실 센서는 광고 이름 그대로 보낸다.

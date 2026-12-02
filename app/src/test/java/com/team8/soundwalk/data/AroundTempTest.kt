@@ -1,8 +1,10 @@
 package com.team8.soundwalk.data
 
 import com.team8.soundwalk.mock.Campus
+import com.team8.soundwalk.mock.LiveValue
 import com.team8.soundwalk.mock.MockSensor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -10,6 +12,29 @@ import org.junit.Test
 class AroundTempTest {
     // 보정표에 없는 센서는 같은 공통 편차를 빼므로, 원시값 차이가 그대로 남는다.
     private fun s(id: String, t: Float) = MockSensor(id, id.removePrefix("x"), id, t, -1, 0f, 0, 0f, 0f)
+
+    @Test fun rejectedTemperatureUsesWeatherAndStaysOutOfRanking() {
+        val base = Campus(listOf(s("s4", 20f), s("x90", 21f), s("x91", 19f)), real = true, refTemp = 13.6f)
+        val live = LiveValue(73f, null, 1547, "eCO2", null, null, 1L, 0, true)
+        val c = base.withLive(mapOf("s4" to live))
+        assertFalse(c.sensor("s4").usable)
+        assertEquals("x90", c.warmest?.id)
+        assertEquals(2, c.usableCount)
+        assertNull(c.differenceOf(c.calibratedTemperature("s4")))
+        assertEquals(13.6f, c.aroundTemp("s4"), 0.01f)
+        assertEquals("온도 측정값 확인 필요", c.place("s4"))
+    }
+
+    @Test fun missingLiveTemperatureDoesNotMakeInvalidServerTemperatureFresh() {
+        val base = Campus(listOf(s("s4", 73f).copy(bad = true, staleHours = 2, measuredAtMs = 1L)), real = true, refTemp = 13.6f)
+        val live = LiveValue(null, null, 1547, "eCO2", null, null, 100L, 0, false)
+        val c = base.withLive(mapOf("s4" to live))
+        assertFalse(c.hasFresh)
+        assertNull(c.warmest)
+        assertEquals(2, c.sensor("s4").staleHours)
+        assertEquals(1L, c.sensor("s4").measuredAtMs)
+        assertEquals(13.6f, c.aroundTemp("s4"), 0.01f)
+    }
 
     @Test fun `공통 발열 편향은 사라지고 센서 사이 차이만 남는다`() {
         val c = Campus(listOf(s("x90", 30f), s("x91", 25f), s("x92", 20f)), real = true, refTemp = 5f)

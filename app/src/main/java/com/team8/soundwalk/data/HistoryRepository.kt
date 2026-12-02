@@ -1,5 +1,7 @@
 package com.team8.soundwalk.data
 
+import com.team8.soundwalk.preprocess.Preprocessor
+
 import com.team8.soundwalk.data.local.HistoryDao
 import com.team8.soundwalk.data.local.HistoryPointEntity
 import com.team8.soundwalk.data.local.HistoryRangeEntity
@@ -117,7 +119,7 @@ class HistoryRepository(
                 body?.rows.orEmpty().forEach { row ->
                     val ts = row.timestamp ?: return@forEach
                     val b = buckets.getOrPut((ts.toLong() / BUCKET_SEC) * BUCKET_SEC) { DoubleArray(4) }
-                    row.temp?.let { b[0] += it; b[1] += 1.0 }
+                    row.temp?.takeIf { Preprocessor.validTemp(it.toFloat()) }?.let { b[0] += it; b[1] += 1.0 }
                     row.co2?.let { b[2] += it.toDouble(); b[3] += 1.0 }
                 }
                 cursor = body?.nextCursor
@@ -138,11 +140,12 @@ class HistoryRepository(
     suspend fun stats(lab: String): SensorStats {
         val now = clock() / 1000
         val pts = dao.points(lab, now - DAY_SEC - 3600, now + 1)
-        fun avgTemp(a: Long, b: Long) = pts.filter { it.bucketSec in a until b }.mapNotNull { it.temp }.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+        val validTemps = pts.filter { Preprocessor.validTemp(it.temp) }
+        fun avgTemp(a: Long, b: Long) = validTemps.filter { it.bucketSec in a until b }.mapNotNull { it.temp }.takeIf { it.isNotEmpty() }?.average()?.toFloat()
         fun avgCo2(a: Long, b: Long) = pts.filter { it.bucketSec in a until b }.mapNotNull { it.co2 }.takeIf { it.isNotEmpty() }?.average()?.toInt()
 
         val midnight = Instant.ofEpochSecond(now).atZone(zone).toLocalDate().atStartOfDay(zone).toEpochSecond()
-        val today = pts.filter { it.bucketSec >= midnight }
+        val today = validTemps.filter { it.bucketSec >= midnight }
         val hourly = today.groupBy { (it.bucketSec - midnight) / 3600 }.toSortedMap().values.mapNotNull { h -> h.mapNotNull { it.temp }.takeIf { it.isNotEmpty() }?.average()?.toFloat() }
         val todayTemps = today.mapNotNull { it.temp }
 

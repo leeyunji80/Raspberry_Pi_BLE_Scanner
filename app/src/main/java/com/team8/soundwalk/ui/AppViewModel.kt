@@ -512,9 +512,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val heardNow = snap.sensors.mapNotNull { st -> CampusMapper.campusIdOfBle(st.sensorId)?.let { it to st } }
         val levels = heardNow.filter { it.second.level > 0f }.map { (id, st) -> id to st.level }
         val values = heardNow.mapNotNull { (id, st) ->
-            val r = st.reading ?: return@mapNotNull null
-            smoother.add(id, r.measuredAtMs, r.tempC, r.eco2Ppm)
-            id to LiveValue(r.tempC, r.humidity, r.eco2Ppm, if (st.sensorId.startsWith("opensrc")) "eCO2" else "CO2", r.aqi, r.tvocPpb)
+            val r = st.reading
+            if (r == null && !st.temperatureRejected) return@mapNotNull null
+            if (r != null && !st.temperatureRejected) smoother.add(id, r.measuredAtMs, r.tempC, r.eco2Ppm)
+            val staleHours = st.staleMinutes?.div(60) ?: 1
+            id to LiveValue(r?.tempC, r?.humidity, r?.eco2Ppm, if (st.sensorId.startsWith("opensrc")) "eCO2" else "CO2",
+                r?.aqi, r?.tvocPpb, r?.measuredAtMs, staleHours, st.temperatureRejected)
         }.toMap()
         if (values != liveReadings) liveReadings = values
         val nearest = snap.user.nearestSensorId?.let { CampusMapper.campusIdOfBle(it) }?.takeIf { id -> levels.any { it.first == id } }
@@ -534,11 +537,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun inputFor(sensorId: String, speed: Float?, hour: Int, temp: Float? = null, co2: Int? = null): MusicInput {
         val c = campus
         val s = c.sensor(sensorId)
-        val t = temp ?: smoother.temp(sensorId) ?: s.temp
+        val liveValue = liveReadings[sensorId]
+        val raw = temp ?: smoother.temp(sensorId)?.takeIf {
+            s.usable && liveValue?.measuredAtMs != null && liveValue.measuredAtMs == s.measuredAtMs &&
+                liveValue.temp == s.temp
+        }
+        val calibrated = c.calibratedTemperature(sensorId, raw)
         return MusicInput(
-            tempC = c.aroundOf(com.team8.soundwalk.preprocess.Preprocessor.actualTemp(sensorId, t)), co2 = co2 ?: smoother.co2(sensorId) ?: s.co2.takeIf { it >= 0 },
-            diffC = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(sensorId, t) - c.average, d1hTemp = if (s.trendKnown) s.d1h else null, d1hCo2 = s.d1hCo2,
-            rank = if (s.usable) c.rank(sensorId) else (c.usableCount + 1) / 2, sensorCount = c.usableCount, dailyRange = s.dailyRange,
+            tempC = c.aroundOf(calibrated).takeIf { it.isFinite() }, co2 = co2 ?: smoother.co2(sensorId) ?: s.co2.takeIf { it >= 0 },
+            diffC = c.differenceOf(calibrated), d1hTemp = if (s.usable && s.trendKnown) s.d1h else null, d1hCo2 = s.d1hCo2,
+            rank = if (s.usable) c.rank(sensorId) else 0, sensorCount = c.usableCount.takeIf { s.usable } ?: 0,
+            dailyRange = s.dailyRange.takeIf { s.usable },
             stale = s.staleHours > 0 || s.bad, speedMps = speed, hour = hour,
         )
     }
@@ -632,7 +641,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = campus
         l.levels.filter { it.second >= 0.5f && it.first !in l.passed }.forEach { (id, _) ->
             val s = c.sensor(id)
-            passLog += WalkPass(id, System.currentTimeMillis(), s.temp, s.co2.takeIf { it >= 0 }, s.co2Kind, s.hum.takeIf { it >= 0 }?.toFloat())
+            passLog += WalkPass(id, System.currentTimeMillis(), s.temp.takeIf { s.usable }, s.co2.takeIf { it >= 0 }, s.co2Kind, s.hum.takeIf { it >= 0 }?.toFloat())
             live = live?.copy(passed = (live?.passed ?: emptyList()) + id)
         }
         val fresh = (live?.passed ?: emptyList()).filter { it !in heard }

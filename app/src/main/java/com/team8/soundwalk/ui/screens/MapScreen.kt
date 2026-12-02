@@ -115,7 +115,7 @@ fun MapScreen(vm: AppViewModel) {
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(if (s.bad) "–" else fmtTemp(campus.aroundTemp(s.id)), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    Text(if (s.usable) fmtTemp(campus.aroundTemp(s.id)) else "–", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     // 환산한 주변 기온 아래에 센서가 잰 값을 작게 둔다.
                     Text(com.team8.soundwalk.mock.fmtMeasuredTemp(s.temp), color = Sw.Text3, fontSize = 11.sp)
                     if (s.usable && (!campus.real || campus.trends.containsKey(s.id))) Change(s.d1h)
