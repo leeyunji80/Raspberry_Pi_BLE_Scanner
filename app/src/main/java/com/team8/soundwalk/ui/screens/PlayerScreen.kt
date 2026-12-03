@@ -55,6 +55,7 @@ import com.team8.soundwalk.mock.genreName
 import com.team8.soundwalk.mock.meanings
 import com.team8.soundwalk.mock.positionOnPath
 import com.team8.soundwalk.mock.sensorCover
+import com.team8.soundwalk.preprocess.SensorCalibration
 import com.team8.soundwalk.ui.AppViewModel
 import com.team8.soundwalk.ui.Sheet
 import com.team8.soundwalk.ui.components.CampusMap
@@ -92,6 +93,18 @@ private fun MeaningRows(list: List<Meaning>) {
     }
 }
 
+@Composable
+private fun WalkingMetric(label: String, value: String, modifier: Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(10.dp)).background(Sw.Surface2).padding(12.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, color = Sw.Text2, fontSize = 12.sp)
+        Text(value, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
 private fun ago(ms: Long): String {
     val s = ms / 1000
     return when {
@@ -108,6 +121,17 @@ private fun WalkingPlayer(vm: AppViewModel) {
     val zoneId = live.zone
     val zone = zoneId?.let { campus.sensor(it) }
     val audible = live.levels.filter { it.second > 0.02f }.sortedByDescending { it.second }
+    val demoPair = audible.filter { (_, level) -> level >= 0.40f }.take(2).takeIf {
+        !live.real && it.size == 2 && it.any { (id, _) -> id == zoneId }
+    }
+    val areaTitle = demoPair?.sortedBy { it.first }
+        ?.let { (first, second) ->
+            val firstName = campus.sensor(first.first).name
+            val lastChar = firstName.lastOrNull()
+            val particle = if (lastChar != null && lastChar in '가'..'힣' && (lastChar - '가') % 28 != 0) "과" else "와"
+            "$firstName$particle ${campus.sensor(second.first).name} 사이"
+        }
+        ?: zone?.name
     val tone = toneColors(zoneId?.let { campus.tone(it) } ?: 0)
     val now = System.currentTimeMillis()
 
@@ -136,16 +160,21 @@ private fun WalkingPlayer(vm: AppViewModel) {
                         sensorCover(campus, zoneId ?: campus.ranked.first().id, vm.genre),
                         Modifier.size(112.dp).clip(RoundedCornerShape(10.dp)),
                     )
-                    Column(Modifier.padding(start = 16.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
-                        // 구역 진입 자막(AC-1). 음성 안내와 같은 문장이다.
+                    Column(
+                        Modifier.weight(1f).padding(start = 16.dp)
+                            .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (zone != null) Text("현재 구역", color = Sw.Text2, fontSize = 13.sp)
                         Text(
-                            live.caption ?: "주변 센서를 찾는 중",
-                            fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 26.sp,
+                            areaTitle ?: "주변 센서를 찾는 중",
+                            fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 26.sp,
+                            modifier = Modifier.semantics { heading() },
                         )
                         if (live.nearest == null) {
                             Text(
-                                live.lastHeardMs?.let { "마지막 신호 ${ago(now - it)} · 마지막 구역 소리를 이어서 들려 드려요" }
-                                    ?: "센서 가까이(약 50m 안)로 가면 소리가 시작돼요",
+                                live.lastHeardMs?.let { "마지막 신호 ${ago(now - it)}" }
+                                    ?: "센서 가까이 가면 소리가 시작돼요",
                                 color = Sw.Text2, fontSize = 13.sp,
                             )
                         }
@@ -153,28 +182,50 @@ private fun WalkingPlayer(vm: AppViewModel) {
                 }
                 Spacer(Modifier.height(12.dp))
                 if (zone != null && zoneId != null) {
-                    // 걷는 중 정보(WK-3): 이름, 온도, CO2/eCO2 와 종류, 순위, 신선도. 오픈소스 센서만 습도·AQI·TVOC 추가.
-                    Card("지금 구역  ${zone.name}") {
-                        Text(
-                            listOfNotNull(fmtTemp(zone.calibratedTemp), zone.co2Text).joinToString("  ·  "),
-                            fontSize = 18.sp, fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            "센서 측정 ${fmtSensorTemp(zone.temp)} · 보정 편차 ${"%.1f".format(com.team8.soundwalk.preprocess.SensorCalibration.offset(zone.id))}℃" +
-                                if (com.team8.soundwalk.preprocess.SensorCalibration.hasVerifiedOffset(zone.id)) "" else "(공통 추정)",
-                            color = Sw.Text3, fontSize = 12.sp,
-                        )
-                        Text(campus.place(zoneId), color = Sw.Text2, fontSize = 13.sp)
-                        Text(
-                            when {
-                                zone.problemText != null -> zone.problemText!!
-                                live.real && live.nearest == zoneId -> "방금 받은 값"
-                                else -> "서버 최신 값"
-                            },
-                            color = Sw.Text3, fontSize = 12.sp,
-                        )
-                        val extra = listOfNotNull(zone.humText, zone.aqi?.let { "AQI $it" }, zone.tvoc?.let { "TVOC ${it}ppb" })
-                        if (extra.isNotEmpty()) Text(extra.joinToString("  ·  ") + " (오픈소스 센서)", color = Sw.Text2, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                    Card("구역 환경") {
+                        if (demoPair != null) {
+                            Text(
+                                zone.name,
+                                color = Sw.Text2, fontSize = 13.sp,
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                WalkingMetric("온도", fmtTemp(zone.calibratedTemp), Modifier.weight(1f))
+                                if (zone.co2 >= 0) {
+                                    WalkingMetric(
+                                        if (zone.co2Kind == "eCO2") "eCO₂ (추정)" else "CO₂",
+                                        "${zone.co2} ppm",
+                                        Modifier.weight(1f),
+                                    )
+                                }
+                            }
+
+                            val extra = listOfNotNull(
+                                zone.humText,
+                                zone.aqi?.let { "AQI $it" },
+                                zone.tvoc?.let { "TVOC $it ppb" },
+                            )
+                            if (extra.isNotEmpty()) {
+                                Text(extra.joinToString(" · "), color = Sw.Text2, fontSize = 13.sp)
+                            }
+
+                            val source = zone.problemText ?: when {
+                                !live.real -> "데모 데이터"
+                                live.nearest == zoneId -> "방금 수신"
+                                else -> "서버 데이터"
+                            }
+                            val rank = if (zone.usable) "캠퍼스 온도 ${campus.rank(zoneId)}위" else null
+                            Text(listOfNotNull(source, rank).joinToString(" · "), color = Sw.Text2, fontSize = 13.sp)
+
+                            val offset = SensorCalibration.offset(zone.id)
+                            val offsetQualifier = if (SensorCalibration.hasVerifiedOffset(zone.id)) "" else " (공통 추정)"
+                            Text(
+                                "센서 원값 ${fmtSensorTemp(zone.temp)} · 보정 편차 ${fmtSensorTemp(offset)}$offsetQualifier",
+                                color = Sw.Text2, fontSize = 12.sp,
+                            )
+                        }
                     }
                 }
                 // 센서별 소리 크기(WK-4): SG-10 의 소리 크기와 같은 값
