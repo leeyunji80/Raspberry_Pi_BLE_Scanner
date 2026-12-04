@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -160,6 +161,8 @@ private fun Modifier.reveal(delayFraction: Float): Modifier {
     return graphicsLayer {
         val fraction = ((entrance() - delayFraction) / (1f - delayFraction)).coerceIn(0f, 1f)
         val eased = LinearOutSlowInEasing.transform(fraction)
+        // The default alpha buffer clips rotated artwork to its unrotated bounds.
+        compositingStrategy = CompositingStrategy.ModulateAlpha
         alpha = eased
         translationY = (1f - eased) * 12.dp.toPx()
     }
@@ -264,8 +267,8 @@ private fun SoundtrackAlbum(modifier: Modifier) {
             drawCircle(Color(0xFF22232D), radius * .04f)
         }
         Column(
-            modifier = Modifier.align(albumAlignment).reveal(.17f).fillMaxWidth(.62f)
-                .rotate(-9f).clip(RoundedCornerShape(9.dp)).background(Color(0xFFFFF7DC)).padding(8.dp),
+            modifier = Modifier.align(albumAlignment).fillMaxWidth(.62f).rotate(-9f).reveal(.17f)
+                .clip(RoundedCornerShape(9.dp)).background(Color(0xFFFFF7DC)).padding(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(
