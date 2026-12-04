@@ -31,10 +31,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -48,6 +52,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,7 +70,6 @@ import com.team8.soundwalk.mock.wrappedStats
 import com.team8.soundwalk.ui.AppViewModel
 import com.team8.soundwalk.ui.components.Cover
 import com.team8.soundwalk.ui.components.SwIconButton
-import com.team8.soundwalk.ui.components.WhiteButton
 import com.team8.soundwalk.ui.theme.Sw
 import com.team8.soundwalk.ui.theme.WRAPPED_TONE
 import com.team8.soundwalk.ui.theme.toneColors
@@ -76,7 +80,8 @@ import kotlin.random.Random
 fun WrappedScreen(vm: AppViewModel) {
     val stats = remember(vm.walks, vm.heard) { vm.campus.wrappedStats(vm.walks, vm.heard.size) }
     val pager = rememberPagerState { 6 }
-    val tones = listOf(0, 4, 2, 1, 3, WRAPPED_TONE)
+    val tones = listOf(0, 4, 2)
+    val soundtrack = remember(stats.favorite) { soundtrackTrack(stats.favorite) }
 
     Box(Modifier.fillMaxSize().background(Sw.Bg)) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
@@ -90,7 +95,8 @@ fun WrappedScreen(vm: AppViewModel) {
                 }
             }
 
-            CompositionLocalProvider(LocalWrappedEntrance provides { entrance.value }) {
+            val entranceProgress = remember(entrance) { { entrance.value } }
+            CompositionLocalProvider(LocalWrappedEntrance provides entranceProgress) {
                 if (page == 1) {
                     WalkingTimeCard(stats.totalSeconds / 60, stats.count, stats.heardCount)
                     return@CompositionLocalProvider
@@ -105,8 +111,18 @@ fun WrappedScreen(vm: AppViewModel) {
                     return@CompositionLocalProvider
                 }
 
+                if (page == 5) {
+                    SoundtrackCard(soundtrack.title, soundtrack.duration) {
+                        vm.play(listOf(soundtrack))
+                        vm.changeWrappedOpen(false)
+                        vm.changePlayerOpen(true)
+                    }
+                    return@CompositionLocalProvider
+                }
+
                 val c = toneColors(tones[page])
-                Box(Modifier.fillMaxSize().background(c.bg).padding(horizontal = 28.dp, vertical = 96.dp)) {
+                val background = if (page == 0) Color(0xFF4385D7) else c.bg
+                Box(Modifier.fillMaxSize().background(background).padding(horizontal = 28.dp, vertical = 96.dp)) {
                     val on = c.on
                     when (page) {
                         0 -> Card(on, "2026 가을 학기", "나의\n캠퍼스 사운드워크", "${stats.count}번 걸으며 캠퍼스의 소리를 모았어요") {
@@ -115,13 +131,6 @@ fun WrappedScreen(vm: AppViewModel) {
                         2 -> Card(on, "가장 많이 들은 센서", stats.top.firstOrNull()?.first?.name ?: "-", "") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 stats.top.forEachIndexed { i, (s, n) -> RevealText("${i + 1}  ${s.name}  ·  ${n}번", color = on, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-                            }
-                        }
-                        else -> Card(on, "나의 캠퍼스 사운드트랙", "96초", "한 학기의 소리를 한 곡으로 모았어요") {
-                            WhiteButton("들어 보기", icon = Icons.Filled.PlayArrow) {
-                                vm.play(listOf(soundtrackTrack(stats.favorite)))
-                                vm.changeWrappedOpen(false)
-                                vm.changePlayerOpen(true)
                             }
                         }
                     }
@@ -170,6 +179,126 @@ private fun RevealText(
         text, modifier = modifier.reveal(delayFraction), color = color, fontSize = fontSize,
         fontWeight = fontWeight, lineHeight = lineHeight, textAlign = textAlign,
     )
+}
+
+@Composable
+private fun SoundtrackCard(title: String, duration: Int, onPlay: () -> Unit) {
+    val ink = Color(0xFF292015)
+    Box(
+        modifier = Modifier.fillMaxSize().background(Color(0xFFFFC83F)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 96.dp, bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            RevealText("CAMPUS SOUNDWALK", color = ink.copy(alpha = .72f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            RevealText(
+                title, color = ink, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center, delayFraction = .10f,
+            )
+            Spacer(Modifier.height(14.dp))
+            SoundtrackAlbum(Modifier.fillMaxWidth(.90f).aspectRatio(1.26f))
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                RevealText(
+                    duration.toString(), color = ink, fontSize = 78.sp, lineHeight = 82.sp,
+                    fontWeight = FontWeight.ExtraBold, delayFraction = .37f, modifier = Modifier.alignByBaseline(),
+                )
+                RevealText(
+                    "초", color = ink, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold,
+                    delayFraction = .37f, modifier = Modifier.alignByBaseline(),
+                )
+            }
+            RevealText(
+                "한 학기의 소리를 한 곡으로 모았어요", color = ink, fontSize = 16.sp,
+                textAlign = TextAlign.Center, delayFraction = .43f,
+            )
+            Spacer(Modifier.height(16.dp))
+            SoundtrackWave(ink.copy(alpha = .48f), Modifier.reveal(.49f).fillMaxWidth(.65f).height(44.dp))
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onPlay,
+                modifier = Modifier.reveal(.55f).fillMaxWidth(.64f).height(56.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = Color.White),
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Text("들어 보기", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoundtrackAlbum(modifier: Modifier) {
+    val context = LocalContext.current
+    val appIcon = remember(context) {
+        val imageId = context.resources.getIdentifier("wrapped_soundtrack_cover", "drawable", context.packageName)
+        if (imageId == 0) null else BitmapFactory.decodeResource(context.resources, imageId)?.asImageBitmap()
+    }
+    val entrance = LocalWrappedEntrance.current
+    val coverReady = remember(entrance) { derivedStateOf { entrance() >= 1f } }
+    val recordSlide = remember { Animatable(0f) }
+    LaunchedEffect(coverReady.value) {
+        if (coverReady.value) {
+            recordSlide.animateTo(1f, tween(durationMillis = 900, easing = LinearOutSlowInEasing))
+        } else {
+            recordSlide.snapTo(0f)
+        }
+    }
+    val albumAlignment = BiasAlignment(-.75f, 0f)
+    Box(modifier) {
+        Canvas(
+            Modifier.align(albumAlignment).fillMaxWidth(.62f).aspectRatio(1f).graphicsLayer {
+                val slide = recordSlide.value
+                alpha = (slide * 8f).coerceAtMost(1f)
+                translationX = size.width * .51f * slide
+            },
+        ) {
+            val radius = size.minDimension / 2
+            drawCircle(Color(0xFF22232D), radius)
+            for (groove in 0..6) {
+                drawCircle(
+                    Color(0xFF666775), radius * (.43f + .085f * groove),
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+            }
+            drawCircle(Color(0xFFFFDA76), radius * .29f)
+            drawCircle(Color(0xFF22232D), radius * .04f)
+        }
+        Column(
+            modifier = Modifier.align(albumAlignment).reveal(.17f).fillMaxWidth(.62f)
+                .rotate(-9f).clip(RoundedCornerShape(9.dp)).background(Color(0xFFFFF7DC)).padding(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(1f)
+                    .clip(RoundedCornerShape(3.dp)).background(Color(0xFF72BDE8)),
+            ) {
+                if (appIcon != null) {
+                    Image(bitmap = appIcon, contentDescription = null, modifier = Modifier.fillMaxSize())
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("MY SOUNDWALK", color = Color(0xFF292015), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        }
+    }
+}
+
+@Composable
+private fun SoundtrackWave(color: Color, modifier: Modifier) {
+    val heights = listOf(.22f, .38f, .64f, .44f, .83f, .59f, 1f, .68f, .44f, .79f, .48f, .29f, .61f, .38f, .20f)
+    Canvas(modifier) {
+        heights.forEachIndexed { index, fraction ->
+            val x = size.width * (index + .5f) / heights.size
+            val halfHeight = size.height * fraction / 2
+            drawLine(
+                color, Offset(x, center.y - halfHeight), Offset(x, center.y + halfHeight),
+                strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round,
+            )
+        }
+    }
 }
 
 @Composable
