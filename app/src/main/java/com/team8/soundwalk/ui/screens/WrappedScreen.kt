@@ -1,7 +1,12 @@
 package com.team8.soundwalk.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color as AndroidColor
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,14 +29,21 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.team8.soundwalk.mock.CoverSpec
-import com.team8.soundwalk.mock.fmtTemp
 import com.team8.soundwalk.mock.soundtrackTrack
 import com.team8.soundwalk.mock.walkAverage
 import com.team8.soundwalk.mock.wrappedStats
@@ -40,6 +54,7 @@ import com.team8.soundwalk.ui.components.WhiteButton
 import com.team8.soundwalk.ui.theme.Sw
 import com.team8.soundwalk.ui.theme.WRAPPED_TONE
 import com.team8.soundwalk.ui.theme.toneColors
+import kotlin.random.Random
 
 /** 캠퍼스 랩드: 한 학기 걷기를 6장의 카드로 보여 준다(옆으로 넘김). */
 @Composable
@@ -50,6 +65,16 @@ fun WrappedScreen(vm: AppViewModel) {
 
     Box(Modifier.fillMaxSize().background(Sw.Bg)) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+            if (page == 3) {
+                val walk = stats.coldest
+                ColdestWalkCard(walk?.title, walk?.let { vm.campus.walkAverage(it) })
+                return@HorizontalPager
+            }
+            if (page == 4) {
+                GenreCard(stats.genres)
+                return@HorizontalPager
+            }
+
             val c = toneColors(tones[page])
             Box(Modifier.fillMaxSize().background(c.bg).padding(horizontal = 28.dp, vertical = 96.dp)) {
                 val on = c.on
@@ -61,12 +86,6 @@ fun WrappedScreen(vm: AppViewModel) {
                     2 -> Card(on, "가장 많이 들은 센서", stats.top.firstOrNull()?.first?.name ?: "-", "") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             stats.top.forEachIndexed { i, (s, n) -> Text("${i + 1}  ${s.name}  ·  ${n}번", color = on, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-                        }
-                    }
-                    3 -> Card(on, "가장 추웠던 걷기", stats.coldest?.title ?: "-", stats.coldest?.let { "평균 ${fmtTemp(vm.campus.walkAverage(it))}" } ?: "") {}
-                    4 -> Card(on, "장르별 시간", stats.genres.firstOrNull()?.second ?: "-", "") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            stats.genres.forEach { (_, name, sec) -> Text("$name  ·  ${sec / 60}분", color = on, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
                     else -> Card(on, "나의 캠퍼스 사운드트랙", "96초", "한 학기의 소리를 한 곡으로 모았어요") {
@@ -89,6 +108,270 @@ fun WrappedScreen(vm: AppViewModel) {
                 }
             }
             SwIconButton(Icons.Filled.Close, "랩드 닫기", { vm.changeWrappedOpen(false) })
+        }
+    }
+}
+
+@Composable
+private fun ColdestWalkCard(title: String?, average: Float?) {
+    val (sticker, base) = when {
+        average == null -> null to Sw.Surface2
+        average < 5f -> "snowflake" to Color(0xFF1B7FB5)
+        average < 15f -> "wind" to Color(0xFF1E8F7E)
+        average < 23f -> "sun" to Color(0xFFC9972B)
+        average < 30f -> "heat" to Color(0xFFDB6A2A)
+        else -> "flame" to Color(0xFFCF3F2F)
+    }
+    val background = remember(base, sticker) { wrappedBackground(base, if (sticker == null) 0f else .22f) }
+
+    Column(
+        modifier = Modifier.fillMaxSize()
+            .background(background)
+            .verticalScroll(rememberScrollState())
+            .padding(top = 112.dp, bottom = 28.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Text("가장 추웠던 걷기", color = Color.White, fontSize = 18.sp)
+            Spacer(Modifier.height(12.dp))
+            if (average == null) {
+                Text("걷기 기록이 없어요", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            } else {
+                Text(
+                    title.orEmpty(), color = Color.White, fontSize = 64.sp, lineHeight = 68.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row {
+                    Text(
+                        "%.1f".format(average), color = Color.White, fontSize = 78.sp, lineHeight = 84.sp,
+                        fontWeight = FontWeight.ExtraBold, modifier = Modifier.alignByBaseline(),
+                    )
+                    Text(
+                        "°C", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
+                Text("걷는 동안의 평균 온도", color = Color.White, fontSize = 18.sp)
+            }
+        }
+        if (sticker != null) {
+            Spacer(Modifier.height(16.dp))
+            WeatherStickers("wrapped_weather_$sticker")
+        }
+    }
+}
+
+@Composable
+private fun WeatherStickers(resourceName: String) {
+    val artwork = rememberStickerArtwork(resourceName, preserveWhiteDetails = false) ?: return
+    val angles = remember(resourceName) { List(5) { Random.nextInt(-15, 16).toFloat() } }
+    val accents = remember(resourceName) {
+        val widths = listOf(.17f, .12f, .22f, .15f)
+        listOf(-.70f to -.64f, .62f to -.84f, -.72f to .79f, .56f to .88f)
+            .mapIndexed { index, (x, y) ->
+                val alignment = BiasAlignment(
+                    horizontalBias = x + Random.nextInt(-6, 7) / 100f,
+                    verticalBias = y + Random.nextInt(-5, 6) / 100f,
+                )
+                alignment to (widths[index] + Random.nextInt(-1, 2) / 100f)
+            }
+    }
+    Box(Modifier.fillMaxWidth().aspectRatio(.88f)) {
+        Image(
+            bitmap = artwork,
+            contentDescription = null,
+            modifier = Modifier.align(Alignment.Center).fillMaxWidth(.76f).aspectRatio(1f).rotate(angles.first()),
+        )
+        accents.forEachIndexed { index, (alignment, width) ->
+            Image(
+                bitmap = artwork,
+                contentDescription = null,
+                modifier = Modifier.align(alignment).fillMaxWidth(width).aspectRatio(1f).rotate(angles[index + 1]),
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberStickerArtwork(resourceName: String, preserveWhiteDetails: Boolean = true): ImageBitmap? {
+    val context = LocalContext.current
+    return remember(context, resourceName, preserveWhiteDetails) {
+        val imageId = context.resources.getIdentifier(resourceName, "drawable", context.packageName)
+        if (imageId == 0) null else BitmapFactory.decodeResource(context.resources, imageId)?.let {
+            trimSticker(it, preserveWhiteDetails).asImageBitmap()
+        }
+    }
+}
+
+private fun trimSticker(bitmap: Bitmap, preserveWhiteDetails: Boolean): Bitmap {
+    val width = bitmap.width
+    val height = bitmap.height
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+
+    val whiteMatte = listOf(0, width - 1, pixels.size - width, pixels.lastIndex).all {
+        AndroidColor.alpha(pixels[it]) == 255 && isNearWhite(pixels[it])
+    }
+    if (whiteMatte && preserveWhiteDetails) removeOuterWhiteMatte(pixels, width, height)
+    var left = width
+    var top = height
+    var right = -1
+    var bottom = -1
+    pixels.forEachIndexed { index, pixel ->
+        if (whiteMatte && !preserveWhiteDetails && isNearWhite(pixel)) pixels[index] = AndroidColor.TRANSPARENT
+        if (AndroidColor.alpha(pixels[index]) > 16) {
+            val x = index % width
+            val y = index / width
+            left = minOf(left, x)
+            top = minOf(top, y)
+            right = maxOf(right, x)
+            bottom = maxOf(bottom, y)
+        }
+    }
+    if (right < left || bottom < top) return bitmap
+    return Bitmap.createBitmap(
+        pixels, top * width + left, width, right - left + 1, bottom - top + 1,
+        Bitmap.Config.ARGB_8888,
+    )
+}
+
+private fun removeOuterWhiteMatte(pixels: IntArray, width: Int, height: Int) {
+    val pending = IntArray(pixels.size)
+    var head = 0
+    var tail = 0
+    fun enqueue(index: Int) {
+        val pixel = pixels[index]
+        if (AndroidColor.alpha(pixel) == 255 && isNearWhite(pixel)) {
+            pixels[index] = AndroidColor.TRANSPARENT
+            pending[tail++] = index
+        }
+    }
+
+    for (x in 0 until width) {
+        enqueue(x)
+        enqueue((height - 1) * width + x)
+    }
+    for (y in 0 until height) {
+        enqueue(y * width)
+        enqueue(y * width + width - 1)
+    }
+    while (head < tail) {
+        val index = pending[head++]
+        val x = index % width
+        if (x > 0) enqueue(index - 1)
+        if (x < width - 1) enqueue(index + 1)
+        if (index >= width) enqueue(index - width)
+        if (index < pixels.size - width) enqueue(index + width)
+    }
+}
+
+private fun isNearWhite(pixel: Int): Boolean =
+    AndroidColor.red(pixel) >= 245 && AndroidColor.green(pixel) >= 245 && AndroidColor.blue(pixel) >= 245
+
+private fun wrappedBackground(base: Color, saturationBoost: Float): Brush {
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(base.toArgb(), hsv)
+    return Brush.verticalGradient(
+        listOf(
+            Color.hsv(hsv[0], (hsv[1] + saturationBoost / 2).coerceAtMost(1f), hsv[2]),
+            Color.hsv(hsv[0], (hsv[1] + saturationBoost).coerceAtMost(1f), hsv[2]),
+        ),
+    )
+}
+
+private val genreColors = mapOf(
+    "ballad" to Color(0xFF739BC5),
+    "hiphop" to Color(0xFF34305F),
+    "jazz" to Color(0xFFC9972B),
+    "indie" to Color(0xFFB87948),
+    "pop" to Color(0xFF9854BD),
+)
+
+@Composable
+private fun GenreCard(genres: List<Triple<String, String, Int>>) {
+    val leader = genres.firstOrNull()?.takeIf { it.third > 0 }
+    val base = genreColors[leader?.first] ?: Sw.Surface2
+    val ink = Color.White
+    val background = remember(base, leader?.first) { wrappedBackground(base, if (leader == null) 0f else .22f) }
+    val longest = leader?.third ?: 0
+    val angles = remember(genres) { List(genres.size) { Random.nextInt(-6, 7).toFloat() } }
+
+    Column(
+        modifier = Modifier.fillMaxSize()
+            .background(background)
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 132.dp, bottom = 44.dp),
+    ) {
+        Text("가장 많이 들은 장르", color = ink, fontSize = 18.sp)
+        Spacer(Modifier.height(18.dp))
+        if (leader != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(leader.second, color = ink, fontSize = 64.sp, lineHeight = 68.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        "${longest / 60}분",
+                        color = ink, fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                    )
+                }
+                WrappedSticker("wrapped_genre_${leader.first}", angles.first(), Modifier.weight(1.5f).aspectRatio(1f))
+            }
+        } else {
+            Text("감상 기록이 없어요", color = ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(Modifier.height(30.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = .45f)))
+        Spacer(Modifier.height(22.dp))
+        Text("장르별 감상 시간", color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+            genres.forEachIndexed { index, (_, name, seconds) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(name, color = ink, fontSize = 15.sp, modifier = Modifier.weight(1.2f))
+                    Box(
+                        Modifier.weight(3.6f).height(9.dp)
+                            .clip(CircleShape).background(ink.copy(alpha = .22f)),
+                    ) {
+                        if (seconds > 0 && longest > 0) {
+                            Box(
+                                Modifier.fillMaxWidth(seconds.toFloat() / longest).height(9.dp)
+                                    .clip(CircleShape).background(ink.copy(alpha = if (index == 0) 1f else .65f)),
+                            )
+                        }
+                    }
+                    Text(
+                        "${seconds / 60}분", color = ink, fontSize = 15.sp,
+                        textAlign = TextAlign.End, modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        if (leader != null) {
+            Spacer(Modifier.height(42.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                genres.drop(1).take(4).forEachIndexed { index, (id, _, _) ->
+                    WrappedSticker("wrapped_genre_$id", angles[index + 1], Modifier.weight(1f).aspectRatio(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WrappedSticker(resourceName: String, angle: Float, modifier: Modifier) {
+    val artwork = rememberStickerArtwork(resourceName)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (artwork != null) {
+            Image(
+                bitmap = artwork,
+                contentDescription = null,
+                // A square at 90% still fits its slot when rotated by up to 6°.
+                modifier = Modifier.fillMaxSize(.90f).rotate(angle),
+            )
         }
     }
 }
