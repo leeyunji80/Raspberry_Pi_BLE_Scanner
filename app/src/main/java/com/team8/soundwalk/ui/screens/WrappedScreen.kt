@@ -3,6 +3,10 @@ package com.team8.soundwalk.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,7 +33,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -43,10 +50,12 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.team8.soundwalk.mock.CoverSpec
@@ -71,37 +80,49 @@ fun WrappedScreen(vm: AppViewModel) {
 
     Box(Modifier.fillMaxSize().background(Sw.Bg)) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
-            if (page == 1) {
-                WalkingTimeCard(stats.totalSeconds / 60, stats.count, stats.heardCount)
-                return@HorizontalPager
-            }
-            if (page == 3) {
-                val walk = stats.coldest
-                ColdestWalkCard(walk?.title, walk?.let { vm.campus.walkAverage(it) })
-                return@HorizontalPager
-            }
-            if (page == 4) {
-                GenreCard(stats.genres)
-                return@HorizontalPager
+            val entrance = remember(page) { Animatable(0f) }
+            val isSelected = pager.settledPage == page
+            LaunchedEffect(isSelected) {
+                if (isSelected) {
+                    entrance.animateTo(1f, tween(durationMillis = 540, easing = LinearEasing))
+                } else {
+                    entrance.snapTo(0f)
+                }
             }
 
-            val c = toneColors(tones[page])
-            Box(Modifier.fillMaxSize().background(c.bg).padding(horizontal = 28.dp, vertical = 96.dp)) {
-                val on = c.on
-                when (page) {
-                    0 -> Card(on, "2026 가을 학기", "나의\n캠퍼스 사운드워크", "${stats.count}번 걸으며 캠퍼스의 소리를 모았어요") {
-                        Cover(CoverSpec(WRAPPED_TONE, stats.favorite, 99), Modifier.fillMaxWidth(.7f).clip(RoundedCornerShape(10.dp)))
-                    }
-                    2 -> Card(on, "가장 많이 들은 센서", stats.top.firstOrNull()?.first?.name ?: "-", "") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            stats.top.forEachIndexed { i, (s, n) -> Text("${i + 1}  ${s.name}  ·  ${n}번", color = on, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+            CompositionLocalProvider(LocalWrappedEntrance provides { entrance.value }) {
+                if (page == 1) {
+                    WalkingTimeCard(stats.totalSeconds / 60, stats.count, stats.heardCount)
+                    return@CompositionLocalProvider
+                }
+                if (page == 3) {
+                    val walk = stats.coldest
+                    ColdestWalkCard(walk?.title, walk?.let { vm.campus.walkAverage(it) })
+                    return@CompositionLocalProvider
+                }
+                if (page == 4) {
+                    GenreCard(stats.genres)
+                    return@CompositionLocalProvider
+                }
+
+                val c = toneColors(tones[page])
+                Box(Modifier.fillMaxSize().background(c.bg).padding(horizontal = 28.dp, vertical = 96.dp)) {
+                    val on = c.on
+                    when (page) {
+                        0 -> Card(on, "2026 가을 학기", "나의\n캠퍼스 사운드워크", "${stats.count}번 걸으며 캠퍼스의 소리를 모았어요") {
+                            Cover(CoverSpec(WRAPPED_TONE, stats.favorite, 99), Modifier.reveal(.29f).fillMaxWidth(.7f).clip(RoundedCornerShape(10.dp)))
                         }
-                    }
-                    else -> Card(on, "나의 캠퍼스 사운드트랙", "96초", "한 학기의 소리를 한 곡으로 모았어요") {
-                        WhiteButton("들어 보기", icon = Icons.Filled.PlayArrow) {
-                            vm.play(listOf(soundtrackTrack(stats.favorite)))
-                            vm.changeWrappedOpen(false)
-                            vm.changePlayerOpen(true)
+                        2 -> Card(on, "가장 많이 들은 센서", stats.top.firstOrNull()?.first?.name ?: "-", "") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                stats.top.forEachIndexed { i, (s, n) -> RevealText("${i + 1}  ${s.name}  ·  ${n}번", color = on, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                        else -> Card(on, "나의 캠퍼스 사운드트랙", "96초", "한 학기의 소리를 한 곡으로 모았어요") {
+                            WhiteButton("들어 보기", icon = Icons.Filled.PlayArrow) {
+                                vm.play(listOf(soundtrackTrack(stats.favorite)))
+                                vm.changeWrappedOpen(false)
+                                vm.changePlayerOpen(true)
+                            }
                         }
                     }
                 }
@@ -121,6 +142,36 @@ fun WrappedScreen(vm: AppViewModel) {
     }
 }
 
+private val LocalWrappedEntrance = staticCompositionLocalOf<() -> Float> { { 1f } }
+
+@Composable
+private fun Modifier.reveal(delayFraction: Float): Modifier {
+    val entrance = LocalWrappedEntrance.current
+    return graphicsLayer {
+        val fraction = ((entrance() - delayFraction) / (1f - delayFraction)).coerceIn(0f, 1f)
+        val eased = LinearOutSlowInEasing.transform(fraction)
+        alpha = eased
+        translationY = (1f - eased) * 12.dp.toPx()
+    }
+}
+
+@Composable
+private fun RevealText(
+    text: String,
+    color: Color,
+    fontSize: TextUnit,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null,
+    lineHeight: TextUnit = TextUnit.Unspecified,
+    textAlign: TextAlign? = null,
+    delayFraction: Float = .04f,
+) {
+    Text(
+        text, modifier = modifier.reveal(delayFraction), color = color, fontSize = fontSize,
+        fontWeight = fontWeight, lineHeight = lineHeight, textAlign = textAlign,
+    )
+}
+
 @Composable
 private fun WalkingTimeCard(minutes: Int, walks: Int, sensors: Int) {
     val shoe = rememberStickerArtwork("wrapped_walk_shoe")
@@ -135,20 +186,20 @@ private fun WalkingTimeCard(minutes: Int, walks: Int, sensors: Int) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(Modifier.padding(horizontal = 28.dp)) {
-            Text("나의 캠퍼스 사운드워크", color = Color.White, fontSize = 17.sp)
+            RevealText("나의 캠퍼스 사운드워크", color = Color.White, fontSize = 17.sp)
             Spacer(Modifier.height(18.dp))
-            Text("총 걸은 시간", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            RevealText("총 걸은 시간", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    minutesText, color = Color.White, fontSize = timeSize, lineHeight = timeSize,
+                RevealText(
+                    minutesText, delayFraction = .14f, color = Color.White, fontSize = timeSize, lineHeight = timeSize,
                     fontWeight = FontWeight.ExtraBold, modifier = Modifier.alignByBaseline(),
                 )
-                Text("분", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold, modifier = Modifier.alignByBaseline())
+                RevealText("분", delayFraction = .14f, color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold, modifier = Modifier.alignByBaseline())
             }
         }
 
         Box(Modifier.fillMaxWidth().aspectRatio(1.45f), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
+            Canvas(Modifier.reveal(.24f).fillMaxSize()) {
                 val w = size.width
                 val h = size.height
                 val route = Path().apply {
@@ -170,7 +221,7 @@ private fun WalkingTimeCard(minutes: Int, walks: Int, sensors: Int) {
             if (shoe != null) {
                 Image(
                     bitmap = shoe, contentDescription = null,
-                    modifier = Modifier.fillMaxWidth(.58f).aspectRatio(1.25f).rotate(-12f),
+                    modifier = Modifier.reveal(.29f).fillMaxWidth(.58f).aspectRatio(1.25f).rotate(-12f),
                 )
             }
         }
@@ -192,13 +243,13 @@ private fun WalkingTimeCard(minutes: Int, walks: Int, sensors: Int) {
 private fun WalkingTimeStat(value: Int, unit: String, label: String, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
+            RevealText(
                 value.toString(), color = Color.White, fontSize = 42.sp,
                 fontWeight = FontWeight.ExtraBold, modifier = Modifier.alignByBaseline(),
             )
-            Text(unit, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.alignByBaseline())
+            RevealText(unit, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.alignByBaseline())
         }
-        Text(label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
+        RevealText(label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
     }
 }
 
@@ -221,27 +272,27 @@ private fun ColdestWalkCard(title: String?, average: Float?) {
             .padding(top = 112.dp, bottom = 28.dp),
     ) {
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Text("가장 추웠던 걷기", color = Color.White, fontSize = 18.sp)
+            RevealText("가장 추웠던 걷기", color = Color.White, fontSize = 18.sp)
             Spacer(Modifier.height(12.dp))
             if (average == null) {
-                Text("걷기 기록이 없어요", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                RevealText("걷기 기록이 없어요", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
             } else {
-                Text(
-                    title.orEmpty(), color = Color.White, fontSize = 64.sp, lineHeight = 68.sp,
+                RevealText(
+                    title.orEmpty(), delayFraction = .12f, color = Color.White, fontSize = 64.sp, lineHeight = 68.sp,
                     fontWeight = FontWeight.ExtraBold,
                 )
                 Spacer(Modifier.height(6.dp))
                 Row {
-                    Text(
-                        "%.1f".format(average), color = Color.White, fontSize = 78.sp, lineHeight = 84.sp,
+                    RevealText(
+                        "%.1f".format(average), delayFraction = .20f, color = Color.White, fontSize = 78.sp, lineHeight = 84.sp,
                         fontWeight = FontWeight.ExtraBold, modifier = Modifier.alignByBaseline(),
                     )
-                    Text(
-                        "°C", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold,
+                    RevealText(
+                        "°C", delayFraction = .20f, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.alignByBaseline(),
                     )
                 }
-                Text("걷는 동안의 평균 온도", color = Color.White, fontSize = 18.sp)
+                RevealText("걷는 동안의 평균 온도", color = Color.White, fontSize = 18.sp)
             }
         }
         if (sticker != null) {
@@ -270,13 +321,13 @@ private fun WeatherStickers(resourceName: String) {
         Image(
             bitmap = artwork,
             contentDescription = null,
-            modifier = Modifier.align(Alignment.Center).fillMaxWidth(.76f).aspectRatio(1f).rotate(angles.first()),
+            modifier = Modifier.reveal(.29f).align(Alignment.Center).fillMaxWidth(.76f).aspectRatio(1f).rotate(angles.first()),
         )
         accents.forEachIndexed { index, (alignment, width) ->
             Image(
                 bitmap = artwork,
                 contentDescription = null,
-                modifier = Modifier.align(alignment).fillMaxWidth(width).aspectRatio(1f).rotate(angles[index + 1]),
+                modifier = Modifier.reveal(.36f + index * .04f).align(alignment).fillMaxWidth(width).aspectRatio(1f).rotate(angles[index + 1]),
             )
         }
     }
@@ -392,7 +443,7 @@ private fun GenreCard(genres: List<Triple<String, String, Int>>) {
             .verticalScroll(rememberScrollState())
             .padding(start = 16.dp, end = 16.dp, top = 132.dp, bottom = 44.dp),
     ) {
-        Text("가장 많이 들은 장르", color = ink, fontSize = 18.sp)
+        RevealText("가장 많이 들은 장르", color = ink, fontSize = 18.sp)
         Spacer(Modifier.height(18.dp))
         if (leader != null) {
             Row(
@@ -400,8 +451,8 @@ private fun GenreCard(genres: List<Triple<String, String, Int>>) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(leader.second, color = ink, fontSize = 64.sp, lineHeight = 68.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(
+                    RevealText(leader.second, delayFraction = .12f, color = ink, fontSize = 64.sp, lineHeight = 68.sp, fontWeight = FontWeight.ExtraBold)
+                    RevealText(
                         "${longest / 60}분",
                         color = ink, fontSize = 34.sp, fontWeight = FontWeight.Bold,
                     )
@@ -409,18 +460,18 @@ private fun GenreCard(genres: List<Triple<String, String, Int>>) {
                 WrappedSticker("wrapped_genre_${leader.first}", angles.first(), Modifier.weight(1.5f).aspectRatio(1f))
             }
         } else {
-            Text("감상 기록이 없어요", color = ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            RevealText("감상 기록이 없어요", color = ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
 
         Spacer(Modifier.height(30.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = .45f)))
         Spacer(Modifier.height(22.dp))
-        Text("장르별 감상 시간", color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        RevealText("장르별 감상 시간", color = ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
             genres.forEachIndexed { index, (_, name, seconds) ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, color = ink, fontSize = 15.sp, modifier = Modifier.weight(1.2f))
+                    RevealText(name, color = ink, fontSize = 15.sp, modifier = Modifier.weight(1.2f))
                     Box(
                         Modifier.weight(3.6f).height(9.dp)
                             .clip(CircleShape).background(ink.copy(alpha = .22f)),
@@ -432,7 +483,7 @@ private fun GenreCard(genres: List<Triple<String, String, Int>>) {
                             )
                         }
                     }
-                    Text(
+                    RevealText(
                         "${seconds / 60}분", color = ink, fontSize = 15.sp,
                         textAlign = TextAlign.End, modifier = Modifier.weight(1f),
                     )
@@ -460,7 +511,7 @@ private fun WrappedSticker(resourceName: String, angle: Float, modifier: Modifie
                 bitmap = artwork,
                 contentDescription = null,
                 // A square at 90% still fits its slot when rotated by up to 6°.
-                modifier = Modifier.fillMaxSize(.90f).rotate(angle),
+                modifier = Modifier.reveal(.29f).fillMaxSize(.90f).rotate(angle),
             )
         }
     }
@@ -469,10 +520,10 @@ private fun WrappedSticker(resourceName: String, angle: Float, modifier: Modifie
 @Composable
 private fun Card(on: Color, kicker: String, big: String, sub: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-        Text(kicker, color = on.copy(alpha = .8f), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        RevealText(kicker, color = on.copy(alpha = .8f), fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
-        Text(big, color = on, fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 50.sp)
-        if (sub.isNotEmpty()) { Spacer(Modifier.height(10.dp)); Text(sub, color = on.copy(alpha = .85f), fontSize = 16.sp) }
+        RevealText(big, delayFraction = .14f, color = on, fontSize = 44.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 50.sp)
+        if (sub.isNotEmpty()) { Spacer(Modifier.height(10.dp)); RevealText(sub, delayFraction = .24f, color = on.copy(alpha = .85f), fontSize = 16.sp) }
         Spacer(Modifier.height(28.dp))
         content()
     }
