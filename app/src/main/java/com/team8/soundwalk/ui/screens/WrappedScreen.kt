@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -57,12 +56,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.team8.soundwalk.R
 import com.team8.soundwalk.mock.CoverSpec
 import com.team8.soundwalk.mock.soundtrackTrack
 import com.team8.soundwalk.mock.walkAverage
@@ -151,7 +152,7 @@ fun WrappedScreen(vm: AppViewModel) {
     }
 }
 
-private val LocalWrappedEntrance = staticCompositionLocalOf<() -> Float> { { 1f } }
+private val LocalWrappedEntrance = staticCompositionLocalOf { { 1f } }
 
 @Composable
 private fun Modifier.reveal(delayFraction: Float): Modifier {
@@ -232,11 +233,6 @@ private fun SoundtrackCard(title: String, duration: Int, onPlay: () -> Unit) {
 
 @Composable
 private fun SoundtrackAlbum(modifier: Modifier) {
-    val context = LocalContext.current
-    val appIcon = remember(context) {
-        val imageId = context.resources.getIdentifier("wrapped_soundtrack_cover", "drawable", context.packageName)
-        if (imageId == 0) null else BitmapFactory.decodeResource(context.resources, imageId)?.asImageBitmap()
-    }
     val entrance = LocalWrappedEntrance.current
     val coverReady = remember(entrance) { derivedStateOf { entrance() >= 1f } }
     val recordSlide = remember { Animatable(0f) }
@@ -276,9 +272,11 @@ private fun SoundtrackAlbum(modifier: Modifier) {
                 Modifier.fillMaxWidth().aspectRatio(1f)
                     .clip(RoundedCornerShape(3.dp)).background(Color(0xFF72BDE8)),
             ) {
-                if (appIcon != null) {
-                    Image(bitmap = appIcon, contentDescription = null, modifier = Modifier.fillMaxSize())
-                }
+                Image(
+                    painter = painterResource(R.drawable.wrapped_soundtrack_cover),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
             Spacer(Modifier.height(6.dp))
             Text("MY SOUNDWALK", color = Color(0xFF292015), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
@@ -303,7 +301,7 @@ private fun SoundtrackWave(color: Color, modifier: Modifier) {
 
 @Composable
 private fun WalkingTimeCard(minutes: Int, walks: Int, sensors: Int) {
-    val shoe = rememberStickerArtwork("wrapped_walk_shoe")
+    val shoe = rememberStickerArtwork(R.drawable.wrapped_walk_shoe)
     val minutesText = minutes.toString()
     val timeSize = if (minutesText.length <= 4) 94.sp else 64.sp
 
@@ -386,11 +384,11 @@ private fun WalkingTimeStat(value: Int, unit: String, label: String, modifier: M
 private fun ColdestWalkCard(title: String?, average: Float?) {
     val (sticker, base) = when {
         average == null -> null to Sw.Surface2
-        average < 5f -> "snowflake" to Color(0xFF1B7FB5)
-        average < 15f -> "wind" to Color(0xFF1E8F7E)
-        average < 23f -> "sun" to Color(0xFFC9972B)
-        average < 30f -> "heat" to Color(0xFFDB6A2A)
-        else -> "flame" to Color(0xFFCF3F2F)
+        average < 5f -> R.drawable.wrapped_weather_snowflake to Color(0xFF1B7FB5)
+        average < 15f -> R.drawable.wrapped_weather_wind to Color(0xFF1E8F7E)
+        average < 23f -> R.drawable.wrapped_weather_sun to Color(0xFFC9972B)
+        average < 30f -> R.drawable.wrapped_weather_heat to Color(0xFFDB6A2A)
+        else -> R.drawable.wrapped_weather_flame to Color(0xFFCF3F2F)
     }
     val background = remember(base, sticker) { wrappedBackground(base, if (sticker == null) 0f else .22f) }
 
@@ -426,16 +424,16 @@ private fun ColdestWalkCard(title: String?, average: Float?) {
         }
         if (sticker != null) {
             Spacer(Modifier.height(16.dp))
-            WeatherStickers("wrapped_weather_$sticker")
+            WeatherStickers(sticker)
         }
     }
 }
 
 @Composable
-private fun WeatherStickers(resourceName: String) {
-    val artwork = rememberStickerArtwork(resourceName, preserveWhiteDetails = false) ?: return
-    val angles = remember(resourceName) { List(5) { Random.nextInt(-15, 16).toFloat() } }
-    val accents = remember(resourceName) {
+private fun WeatherStickers(imageId: Int) {
+    val artwork = rememberStickerArtwork(imageId, preserveWhiteDetails = false) ?: return
+    val angles = remember(imageId) { List(5) { Random.nextInt(-15, 16).toFloat() } }
+    val accents = remember(imageId) {
         val widths = listOf(.17f, .12f, .22f, .15f)
         listOf(-.70f to -.64f, .62f to -.84f, -.72f to .79f, .56f to .88f)
             .mapIndexed { index, (x, y) ->
@@ -463,11 +461,10 @@ private fun WeatherStickers(resourceName: String) {
 }
 
 @Composable
-private fun rememberStickerArtwork(resourceName: String, preserveWhiteDetails: Boolean = true): ImageBitmap? {
-    val context = LocalContext.current
-    return remember(context, resourceName, preserveWhiteDetails) {
-        val imageId = context.resources.getIdentifier(resourceName, "drawable", context.packageName)
-        if (imageId == 0) null else BitmapFactory.decodeResource(context.resources, imageId)?.let {
+private fun rememberStickerArtwork(imageId: Int, preserveWhiteDetails: Boolean = true): ImageBitmap? {
+    val resources = LocalResources.current
+    return remember(resources, imageId, preserveWhiteDetails) {
+        BitmapFactory.decodeResource(resources, imageId)?.let {
             trimSticker(it, preserveWhiteDetails).asImageBitmap()
         }
     }
@@ -586,7 +583,7 @@ private fun GenreCard(genres: List<Triple<String, String, Int>>) {
                         color = ink, fontSize = 34.sp, fontWeight = FontWeight.Bold,
                     )
                 }
-                WrappedSticker("wrapped_genre_${leader.first}", angles.first(), Modifier.weight(1.5f).aspectRatio(1f))
+                WrappedSticker(leader.first, angles.first(), Modifier.weight(1.5f).aspectRatio(1f))
             }
         } else {
             RevealText("감상 기록이 없어요", color = ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
@@ -624,7 +621,7 @@ private fun GenreCard(genres: List<Triple<String, String, Int>>) {
             Spacer(Modifier.height(42.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 genres.drop(1).take(4).forEachIndexed { index, (id, _, _) ->
-                    WrappedSticker("wrapped_genre_$id", angles[index + 1], Modifier.weight(1f).aspectRatio(1f))
+                    WrappedSticker(id, angles[index + 1], Modifier.weight(1f).aspectRatio(1f))
                 }
             }
         }
@@ -632,8 +629,16 @@ private fun GenreCard(genres: List<Triple<String, String, Int>>) {
 }
 
 @Composable
-private fun WrappedSticker(resourceName: String, angle: Float, modifier: Modifier) {
-    val artwork = rememberStickerArtwork(resourceName)
+private fun WrappedSticker(genreId: String, angle: Float, modifier: Modifier) {
+    val imageId = when (genreId) {
+        "ballad" -> R.drawable.wrapped_genre_ballad
+        "hiphop" -> R.drawable.wrapped_genre_hiphop
+        "jazz" -> R.drawable.wrapped_genre_jazz
+        "indie" -> R.drawable.wrapped_genre_indie
+        "pop" -> R.drawable.wrapped_genre_pop
+        else -> null
+    }
+    val artwork = if (imageId != null) rememberStickerArtwork(imageId) else null
     Box(modifier, contentAlignment = Alignment.Center) {
         if (artwork != null) {
             Image(
