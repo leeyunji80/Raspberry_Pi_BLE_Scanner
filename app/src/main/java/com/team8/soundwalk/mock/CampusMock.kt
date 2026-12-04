@@ -91,13 +91,14 @@ data class MockSensor(
      * 순위·평균에 쓸 수 있는 센서: 값이 정상이고 지금(1시간 안) 갱신 중이다(FR-PRE-06, 서버의 fresh 기준).
      * 2026-11-25: 예전 기준(24시간 안)은 아침 7시 값과 한낮 값을 같이 비교해 가장 따뜻한/추운 곳 차이가 10℃ 넘게 벌어졌다.
      */
-    val usable: Boolean get() = !bad && staleHours == 0
+    val invalidTemperature: Boolean get() = bad || !com.team8.soundwalk.preprocess.Preprocessor.validTemp(temp)
+    val usable: Boolean get() = !invalidTemperature && staleHours == 0
     /** 비교·화면·음악용 온도. temp는 원시 측정값으로 보존한다. */
     val calibratedTemp: Float get() = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(id, temp)
 
     /** 목록에 보여 줄 상태 문구. 정상이면 null. */
     val problemText: String? get() = when {
-        bad -> "센서 값이 이상해요"
+        invalidTemperature -> "온도 측정값 확인 필요"
         staleHours >= 48 -> "${staleHours / 24}일 전 데이터"
         staleHours > 0 -> "${staleHours}시간 전 데이터"
         else -> null
@@ -154,18 +155,18 @@ class Campus(
     val real: Boolean = false,
     /** 센서별 최근 온도 흐름(이력 API, 오래된 것부터) */
     val trends: Map<String, List<Float>> = emptyMap(),
+    /** 캠퍼스의 실제 바깥 기온(기준 기온, 기상 데이터). 모르면 null */
+    val refTemp: Float? = null,
 ) {
-    /** 지금 갱신 중인 센서. 없으면(밤사이 서버 정지 등) 하루 안의 값, 그것도 없으면 정상 값 전부로 대신한다. */
+    /** 평균과 순위는 유효한 최신 온도만 사용한다. */
     private val good = sensors.filter { it.usable }
-        .ifEmpty { sensors.filter { !it.bad && it.staleHours < 24 } }
-        .ifEmpty { sensors.filter { !it.bad } }
-        .ifEmpty { sensors }
     /**
      * 순위·평균·가장 따뜻한/추운 곳이 어떤 값으로 계산됐는지(언제, 몇 곳). 목업이면 null.
      * 예: "1시간 안에 갱신된 8곳 기준 · 11:41~11:42 측정"
      */
     fun basisText(nowMs: Long = System.currentTimeMillis()): String? {
         if (!real) return null
+        if (good.isEmpty()) return "비교 가능한 최신 온도 데이터 없음"
         val times = good.mapNotNull { it.measuredAtMs }
         val span = if (times.isEmpty()) "" else {
             val a = fmtMeasured(times.min(), nowMs); val b = fmtMeasured(times.max(), nowMs)
@@ -176,18 +177,45 @@ class Campus(
         return head + span
     }
 
+    /**
+     * 센서 주변의 실제 기온 추정(방법 A, 2026-12-02 팀 결정).
+     * 주변 온도 = 기준 기온 + (이 센서의 보정 온도 − 캠퍼스 센서 보정 온도 평균).
+     * 센서 공통의 발열·햇빛 편향은 평균을 빼면 사라지고, 센서 사이의 차이(그늘·양지 등)만 남는다.
+     * 기준 기온을 모르면 센서 보정 온도를 그대로 쓴다.
+     */
+    fun aroundOf(calibrated: Float?): Float {
+        if (calibrated == null) return refTemp ?: Float.NaN
+        return refTemp?.let { it + (differenceOf(calibrated) ?: 0f) } ?: calibrated
+    }
+
+    fun differenceOf(calibrated: Float?): Float? =
+        calibrated?.takeIf { good.isNotEmpty() }?.minus(average)
+
+    fun calibratedTemperature(id: String, raw: Float? = null): Float? {
+        val s = sensor(id)
+        if (raw == null && !s.usable) return null
+        return (raw ?: s.temp).takeIf { com.team8.soundwalk.preprocess.Preprocessor.validTemp(it) }
+            ?.let { com.team8.soundwalk.preprocess.Preprocessor.actualTemp(id, it) }
+    }
+
+    fun aroundTemp(id: String): Float = aroundOf(calibratedTemperature(id))
+    /** 캠퍼스 평균 주변 기온(= 기준 기온). 기준 기온을 모르면 센서 보정 평균 */
+    val aroundAverage: Float get() = refTemp ?: average
+
     /** 순위·평균에 쓰는 센서 수 */
     val usableCount: Int get() = good.size
+    /** 1시간 안에 실제로 측정된 센서가 하나라도 있는지. 없으면 홈·지도에 온도를 보여 주지 않는다. */
+    val hasFresh: Boolean get() = real && sensors.any { it.usable }
     /** 쓸 수 있는 센서는 따뜻한 순, 멈췄거나 이상한 센서는 맨 뒤 */
     val ranked = good.sortedByDescending { it.calibratedTemp } + sensors.filter { it !in good }.sortedBy { it.staleHours }
     val average = good.map { it.calibratedTemp }.average().toFloat()
-    val warmest get() = good.maxBy { it.calibratedTemp }
-    val coldest get() = good.minBy { it.calibratedTemp }
+    val warmest get() = good.maxByOrNull { it.calibratedTemp }
+    val coldest get() = good.minByOrNull { it.calibratedTemp }
 
     /** 서버 응답에 없는 센서(예: 꺼진 센서)는 목업 값으로 대신해 화면이 멈추지 않게 한다. */
     fun sensor(id: String): MockSensor = sensors.firstOrNull { it.id == id }
-        ?: BASE_SENSORS.firstOrNull { it.id == id }
-        ?: MockSensor(id, id.removePrefix("x"), "센서 " + id.removePrefix("x"), average, -1, 0f, 0, MAP_W / 2, MAP_H / 2)
+        ?: BASE_SENSORS.firstOrNull { it.id == id }?.let { if (real) it.copy(bad = true) else it }
+        ?: MockSensor(id, id.removePrefix("x"), "센서 " + id.removePrefix("x"), Float.NaN, -1, 0f, 0, MAP_W / 2, MAP_H / 2, bad = true)
     /** 온도가 같으면 같은 순위(서버 온도는 정수라 동점이 많다). */
     fun rank(id: String): Int {
         val s = sensor(id)
@@ -202,7 +230,7 @@ class Campus(
     }
 
     fun place(id: String): String {
-        if (sensor(id) !in good) return if (sensor(id).bad) "값이 이상해 순위에서 빠진 곳" else "오래된 데이터라 순위에서 빠진 곳"
+        if (sensor(id) !in good) return if (sensor(id).invalidTemperature) "온도 측정값 확인 필요" else "오래된 데이터라 순위에서 빠진 곳"
         val r = rank(id)
         return when (r) {
             1 -> "지금 캠퍼스에서 가장 따뜻한 곳"
@@ -225,14 +253,23 @@ class Campus(
     /** BLE 로 받은 실제 값(원시값)을 해당 센서에 덮어쓴다. */
     fun withLive(live: Map<String, LiveValue>): Campus {
         if (live.isEmpty()) return this
-        return Campus(sensors.map { s ->
+        val knownIds = sensors.mapTo(HashSet()) { it.id }
+        val stations = sensors + live.keys.filterNot { it in knownIds }.map(::sensor)
+        return Campus(stations.map { s ->
             val v = live[s.id] ?: return@map s
+            val validLiveTemp = v.temp?.takeIf { com.team8.soundwalk.preprocess.Preprocessor.validTemp(it) }
+            val useLiveTemperature = !v.temperatureRejected && validLiveTemp != null &&
+                v.staleHours == 0 && v.measuredAtMs != null &&
+                (s.measuredAtMs == null || v.measuredAtMs >= s.measuredAtMs)
             s.copy(
-                temp = v.temp ?: s.temp, hum = v.humidity?.toInt() ?: s.hum,
+                temp = if (useLiveTemperature) validLiveTemp!! else s.temp,
+                hum = v.humidity?.toInt() ?: s.hum,
                 co2 = v.co2 ?: s.co2, co2Kind = v.co2Kind ?: s.co2Kind, aqi = v.aqi ?: s.aqi, tvoc = v.tvoc ?: s.tvoc,
-                staleHours = 0, bad = false, measuredAtMs = System.currentTimeMillis(),
+                staleHours = if (useLiveTemperature) v.staleHours else s.staleHours,
+                bad = v.temperatureRejected || (v.temp != null && validLiveTemp == null) || (!useLiveTemperature && s.bad),
+                measuredAtMs = if (useLiveTemperature) v.measuredAtMs else s.measuredAtMs,
             )
-        }, real, trends)
+        }, real, trends, refTemp)
     }
 }
 
@@ -247,9 +284,13 @@ fun fmtMeasured(ms: Long, nowMs: Long = System.currentTimeMillis()): String {
     return f.format(java.util.Date(ms))
 }
 /** 화면용 온도 포맷. 이미 보정된 값만 전달한다(중복 보정 방지). */
-fun fmtTemp(v: Float) = "약 %.1f℃".format(v)
+fun fmtTemp(v: Float) = if (v.isFinite()) "약 %.1f℃".format(v) else "온도 데이터 없음"
 /** 센서가 잰 그대로의 값(보정 전). 진단·설명용 */
 fun fmtSensorTemp(v: Float) = "%.1f℃".format(v)
+/** 주변 실제 기온으로 환산한 값(센서 함체 발열 편향을 뺌) */
+fun fmtAroundTemp(v: Float) = "주변 약 %.1f℃".format(v)
+/** 센서가 잰 값 표시용 짧은 문구 */
+fun fmtMeasuredTemp(v: Float) = "센서 측정 %.1f℃".format(v)
 
 /** 온도 → 색 구간(프로토타입 `ae`). */
 fun toneOfTemp(t: Float) = max(0, min(5, floor((t - 3f) / 9f * 6f).toInt()))
@@ -261,7 +302,11 @@ fun fnv(s: String): Int {
 }
 
 /** BLE 로 방금 받은 센서 값 */
-data class LiveValue(val temp: Float?, val humidity: Float?, val co2: Int?, val co2Kind: String?, val aqi: Int?, val tvoc: Int?)
+data class LiveValue(
+    val temp: Float?, val humidity: Float?, val co2: Int?, val co2Kind: String?,
+    val aqi: Int?, val tvoc: Int?, val measuredAtMs: Long?, val staleHours: Int,
+    val temperatureRejected: Boolean,
+)
 
 data class CoverSpec(val tone: Int, val genre: String, val seed: Int)
 
@@ -294,14 +339,18 @@ val INITIAL_WALKS = listOf(
 )
 
 /** 지날 때 기록한 온도가 있으면 그 값, 없으면(예전 기록) 지금 값으로 대신한다. */
-fun Campus.walkTemp(w: Walk, sensorId: String) = w.passes.firstOrNull { it.sensorId == sensorId }?.temp ?: (sensor(sensorId).temp + w.offset)
-/** 걷기에서 지나간 센서 중 값이 정상이고 멈추지 않은 것만 계산에 쓴다(없으면 전부). */
-fun Campus.walkUsable(w: Walk) = w.sensorIds.filter { sensor(it).usable }.ifEmpty { w.sensorIds }
-fun Campus.walkCalibratedTemp(w: Walk, sensorId: String) =
-    com.team8.soundwalk.preprocess.Preprocessor.actualTemp(sensorId, walkTemp(w, sensorId))
-fun Campus.walkAverage(w: Walk) = walkUsable(w).map { walkCalibratedTemp(w, it) }.average().toFloat()
-fun Campus.walkWarm(w: Walk) = walkUsable(w).maxBy { walkCalibratedTemp(w, it) }
-fun Campus.walkCold(w: Walk) = walkUsable(w).minBy { walkCalibratedTemp(w, it) }
+fun Campus.walkTemp(w: Walk, sensorId: String): Float? {
+    val pass = w.passes.firstOrNull { it.sensorId == sensorId }
+    return if (pass != null) pass.temp else sensor(sensorId).takeIf { it.usable }?.let { it.temp + w.offset }
+}
+
+fun Campus.walkCalibratedTemp(w: Walk, sensorId: String): Float? =
+    walkTemp(w, sensorId)?.let { calibratedTemperature(sensorId, it) }
+
+fun Campus.walkUsable(w: Walk) = w.sensorIds.filter { walkCalibratedTemp(w, it) != null }
+fun Campus.walkAverage(w: Walk) = walkUsable(w).mapNotNull { walkCalibratedTemp(w, it) }.average().toFloat()
+fun Campus.walkWarm(w: Walk) = walkUsable(w).maxByOrNull { walkCalibratedTemp(w, it)!! }
+fun Campus.walkCold(w: Walk) = walkUsable(w).minByOrNull { walkCalibratedTemp(w, it)!! }
 fun Campus.walkCover(w: Walk, genre: String = w.genre) = CoverSpec(toneOfTemp(walkAverage(w)), genre, fnv(w.id))
 
 val DAY_NAMES = listOf("일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일")
@@ -327,22 +376,23 @@ fun Campus.meanings(sensorId: String, genre: String, offset: Float = 0f, tempOve
     val rules = GENRE_RULES[genre] ?: GENRE_RULES.getValue("hiphop")
     fun inst(key: String) = rules.first { it.first == key }.second
     val s = sensor(sensorId)
-    val temp = tempOverride ?: (s.temp + offset)
-    val corrected = com.team8.soundwalk.preprocess.Preprocessor.actualTemp(sensorId, temp)
-    val diff = corrected - average
+    val raw = tempOverride ?: (s.temp + offset).takeIf { s.usable }
+    val corrected = calibratedTemperature(sensorId, raw)
+    val diff = differenceOf(corrected)
     val rank = rank(sensorId)
     val total = usableCount
-    val step = min(4, max(0, (corrected / 30f * 5).toInt())) // 실제 기온 추정 0~30℃ 5단계(SG-2)
+    val around = aroundOf(corrected)
+    val step = min(4, max(0, (around / 30f * 5).toInt())) // 주변 기온 0~30℃ 5단계(SG-2)
     val tier = if (!s.usable || total <= 1) 1 else ((rank - 1) * 3 / total).coerceIn(0, 2) // 0 상, 1 중, 2 하(순위에서 빠지면 중)
     val out = mutableListOf(
-        Meaning("${inst("온도")} ${listOf("가장 낮음", "낮음", "가운데", "높음", "가장 높음")[step]}", "온도 ${fmtTemp(corrected)}"),
+        Meaning("${inst("온도")} ${listOf("가장 낮음", "낮음", "가운데", "높음", "가장 높음")[step]}", if (!around.isFinite()) "온도 데이터 없음" else if (corrected == null) "외부 기준 기온 ${fmtTemp(around)}" else "주변 온도 ${fmtTemp(around)}"),
         Meaning(
-            "${inst("캠퍼스 평균과의 차이")} " + when { diff > 0.5f -> "밝음"; diff < -0.5f -> "어두움"; else -> "중간" },
-            if (abs(diff) < 0.05f) "캠퍼스 평균과 같음" else "캠퍼스 평균보다 ${"%.1f".format(abs(diff))}℃ ${if (diff < 0) "추움" else "따뜻함"}",
+            "${inst("캠퍼스 평균과의 차이")} " + when { diff == null -> "중간"; diff > 0.5f -> "밝음"; diff < -0.5f -> "어두움"; else -> "중간" },
+            if (diff == null) "비교 가능한 온도 데이터 없음" else if (abs(diff) < 0.05f) "캠퍼스 평균과 같음" else "캠퍼스 평균보다 ${"%.1f".format(abs(diff))}℃ ${if (diff < 0) "추움" else "따뜻함"}",
         ),
         Meaning(
-            "${inst("최근 1시간 온도 변화")} " + if (!s.trendKnown) "유지" else when { s.d1h >= 0.5f -> "올라감"; s.d1h <= -0.5f -> "내려감"; else -> "유지" },
-            if (!s.trendKnown) "최근 1시간 변화 데이터 부족" else if (abs(s.d1h) < 0.05f) "최근 1시간 변화 없음"
+            "${inst("최근 1시간 온도 변화")} " + if (!s.usable || !s.trendKnown) "유지" else when { s.d1h >= 0.5f -> "올라감"; s.d1h <= -0.5f -> "내려감"; else -> "유지" },
+            if (!s.usable || !s.trendKnown) "최근 1시간 변화 데이터 부족" else if (abs(s.d1h) < 0.05f) "최근 1시간 변화 없음"
             else "최근 1시간 ${"%.1f".format(abs(s.d1h))}℃ ${if (s.d1h > 0) "오름" else "내림"}",
         ),
         Meaning(
@@ -351,11 +401,11 @@ fun Campus.meanings(sensorId: String, genre: String, offset: Float = 0f, tempOve
         ),
         Meaning(
             "${inst("캠퍼스 온도 순위")} " + listOf("3겹", "2겹", "1겹")[tier],
-            if (!s.usable) "순위에서 빠짐(오래된 데이터)" else if (rank == 1) "캠퍼스에서 가장 따뜻함" else if (rank >= total) "캠퍼스에서 가장 추움" else "캠퍼스에서 ${rank}번째로 따뜻함",
+            if (!s.usable) place(sensorId) else if (rank == 1) "캠퍼스에서 가장 따뜻함" else if (rank >= total) "캠퍼스에서 가장 추움" else "캠퍼스에서 ${rank}번째로 따뜻함",
         ),
         Meaning(
-            "${inst("오늘 일교차")} " + (s.dailyRange?.let { if (it >= 10f) "큼" else if (it >= 5f) "보통" else "작음" } ?: "보통"),
-            s.dailyRange?.let { "오늘 일교차(0시~지금) ${"%.1f".format(it)}℃" } ?: "오늘 일교차 데이터 부족",
+            "${inst("오늘 일교차")} " + (s.dailyRange?.takeIf { s.usable }?.let { if (it >= 10f) "큼" else if (it >= 5f) "보통" else "작음" } ?: "보통"),
+            s.dailyRange?.takeIf { s.usable }?.let { "오늘 일교차(0시~지금) ${"%.1f".format(it)}℃" } ?: "오늘 일교차 데이터 부족",
         ),
     )
     if (s.staleHours > 0) out += Meaning("전체 소리 먹먹함", "${s.staleHours}시간 전 데이터")
@@ -387,20 +437,6 @@ fun soundtrackTrack(genre: String) = Track(
     CoverSpec(6, genre, 7), genre,
 )
 
-// ───────── 걷기(라이브) ─────────
-/** 걷는 길: 테니스장 건너편 → 도서관 뒷편 (프로토타입 `Se`). */
-val WALK_PATH = listOf("s5", "s4", "s2", "s3", "s1")
-const val WALK_LENGTH = 400f
-const val WALK_SPEED = 6.5f
-
-fun walkLevels(dist: Float) = WALK_PATH.mapIndexed { i, id -> id to max(0f, 1 - abs(dist - i * 100f) / 100f) }
-fun nearestOnPath(dist: Float) = WALK_PATH[(Math.round(dist / 100f)).coerceIn(0, WALK_PATH.size - 1)]
-fun Campus.positionOnPath(dist: Float): Pair<Float, Float> {
-    val t = (dist / 100f).coerceIn(0f, (WALK_PATH.size - 1).toFloat())
-    val i = min(WALK_PATH.size - 2, floor(t).toInt())
-    val a = sensor(WALK_PATH[i]); val b = sensor(WALK_PATH[i + 1]); val f = t - i
-    return (a.x + (b.x - a.x) * f) to (a.y + (b.y - a.y) * f)
-}
 
 // ───────── 랩드 ─────────
 data class WrappedStats(
@@ -419,5 +455,5 @@ fun Campus.wrappedStats(walks: List<Walk>, heardCount: Int): WrappedStats {
     }
     val top = counts.entries.sortedByDescending { it.value }.take(3).map { sensor(it.key) to it.value }
     val genres = READY_GENRES.map { Triple(it.id, it.name, secs[it.id] ?: 0) }.sortedByDescending { it.third }
-    return WrappedStats(top, walks.minByOrNull { walkAverage(it) }, genres, total, walks.size, heardCount, genres.first().first)
+    return WrappedStats(top, walks.filter { walkAverage(it).isFinite() }.minByOrNull { walkAverage(it) }, genres, total, walks.size, heardCount, genres.first().first)
 }

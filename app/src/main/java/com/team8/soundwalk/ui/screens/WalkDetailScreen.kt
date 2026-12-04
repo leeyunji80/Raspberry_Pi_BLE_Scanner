@@ -99,7 +99,10 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                             SwIconButton(Icons.Filled.Share, "공유", { vm.openSheet(Sheet.Share(w.title, "${fmtDate(w.date)} ${genreName(w.genre)}", cover)) })
                             SwIconButton(Icons.Filled.MoreVert, "걷기 메뉴", { vm.openSheet(Sheet.WalkMenu(w.id)) })
                             Box(Modifier.weight(1f))
-                            RoundButton(
+                            if (w.sensorIds.isEmpty()) {
+                                // 들은 센서가 없으면 요약 음악을 만들 수 없다(예외 처리: '기록 없음').
+                                Text("요약 음악 없음", color = Sw.Text3, fontSize = 13.sp)
+                            } else RoundButton(
                                 if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 if (playing) "일시정지" else "30초 요약 듣기",
                                 { if (current) vm.toggle() else vm.play(listOf(campus.walkTrack(w))) },
@@ -110,9 +113,14 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                 }
                 if (w.sensorIds.size > 1) item {
                     Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-                        Fact("가장 따뜻한 곳", campus.sensor(campus.walkWarm(w)).name, fmtTemp(campus.walkCalibratedTemp(w, campus.walkWarm(w))))
-                        // 값이 정상인 센서가 하나뿐이면 따뜻한 곳과 추운 곳이 같으므로 한 번만 보여 준다.
-                        if (campus.walkCold(w) != campus.walkWarm(w)) Fact("가장 추운 곳", campus.sensor(campus.walkCold(w)).name, fmtTemp(campus.walkCalibratedTemp(w, campus.walkCold(w))))
+                        val warm = campus.walkWarm(w)
+                        val cold = campus.walkCold(w)
+                        if (warm != null) campus.walkCalibratedTemp(w, warm)?.let {
+                            Fact("가장 따뜻한 곳", campus.sensor(warm).name, fmtTemp(it))
+                        }
+                        if (cold != null && cold != warm) campus.walkCalibratedTemp(w, cold)?.let {
+                            Fact("가장 추운 곳", campus.sensor(cold).name, fmtTemp(it))
+                        }
                     }
                 }
                 item { SectionTitle("걸은 길", Modifier.padding(top = 12.dp)) }
@@ -140,7 +148,7 @@ fun WalkDetailScreen(vm: AppViewModel, id: String) {
                                 val hum = pass?.humidity?.let { "습도 ${it.toInt()}%" }
                                 Text(listOfNotNull(co2, hum, at).joinToString("  ·  ").ifEmpty { "기록된 값 없음" }, color = Sw.Text2, fontSize = 12.sp)
                             }
-                            Text(if (s.bad) "–" else fmtTemp(campus.walkCalibratedTemp(w, sid)), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                            Text(campus.walkCalibratedTemp(w, sid)?.let(::fmtTemp) ?: "온도 데이터 없음", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                         }
                     }
                 }

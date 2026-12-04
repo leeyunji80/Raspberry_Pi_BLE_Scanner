@@ -39,7 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.team8.soundwalk.mock.fmtTemp
-import com.team8.soundwalk.mock.positionOnPath
 import com.team8.soundwalk.mock.sensorCover
 import com.team8.soundwalk.ui.AppViewModel
 import com.team8.soundwalk.ui.Sheet
@@ -57,9 +56,9 @@ fun MapScreen(vm: AppViewModel) {
     val visible: (String) -> Boolean = { id -> filter == "all" || (filter == "heard") == (id in vm.heard) }
     val selected = (vm.sheet as? Sheet.SensorInfo)?.id
     val rows = campus.ranked.filter { visible(it.id) }
-    // 걷는 중이면 내 위치(GPS, MP-5)를, 데모 걷기면 가상 위치를 그린다. 위치를 못 얻으면 점을 숨긴다.
+    // 걷는 중이면 내 위치(GPS, MP-5)를 그린다. 위치를 못 얻으면 점을 숨긴다.
     val gps = vm.myPosition
-    val me = if (vm.live?.real == true) gps?.let { it.x to it.y } else vm.live?.let { campus.positionOnPath(it.dist) }
+    val me = if (vm.live != null) gps?.let { it.x to it.y } else null
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 48.dp, bottom = 180.dp)) {
         item { Text("사운드 지도", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) }
@@ -77,7 +76,7 @@ fun MapScreen(vm: AppViewModel) {
                     Legend("못 들어 본 곳", filled = false)
                     Legend("오래된 데이터", filled = true, dim = true)
                 }
-                CampusMap(campus, vm.heard, selected = selected, visible = visible, me = me, levels = vm.live?.levels?.toMap().orEmpty(), meRadius = if (vm.live?.real == true) gps?.accuracyUnits ?: 0f else 0f, onSelect = { vm.openSheet(Sheet.SensorInfo(it)) })
+                CampusMap(campus, vm.heard, selected = selected, visible = visible, me = me, levels = vm.live?.levels?.toMap().orEmpty(), meRadius = if (vm.live != null) gps?.accuracyUnits ?: 0f else 0f, onSelect = { vm.openSheet(Sheet.SensorInfo(it)) })
             }
         }
         item {
@@ -89,10 +88,15 @@ fun MapScreen(vm: AppViewModel) {
             LevelBar(vm.heard.size / campus.sensors.size.toFloat(), Modifier.padding(horizontal = 20.dp).fillMaxWidth(), height = 6.dp)
         }
         item { SectionTitle("지금 따뜻한 순서", Modifier.padding(top = 22.dp)) }
-        if (rows.isEmpty()) {
+        if (!campus.real) item {
+            Text("서버에서 센서 값을 받지 못해 온도를 보여 드릴 수 없어요. ${vm.serverStatus}", color = Sw.Text2, modifier = Modifier.padding(20.dp))
+        } else if (!campus.hasFresh) item {
+            Text("지금 1시간 안에 갱신된 센서가 없어요. 아래는 마지막으로 받은 값이에요", color = Sw.Text2, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        }
+        if (campus.real && rows.isEmpty()) {
             item { Text("여기에 맞는 센서가 없어요", color = Sw.Text2, modifier = Modifier.padding(20.dp)) }
         }
-        items(rows, key = { it.id }) { s ->
+        items(if (campus.real) rows else emptyList(), key = { it.id }) { s ->
             val isHeard = s.id in vm.heard
             Row(
                 Modifier.fillMaxWidth().clickable { vm.openSheet(Sheet.SensorInfo(s.id)) }.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -111,7 +115,9 @@ fun MapScreen(vm: AppViewModel) {
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(if (s.bad) "–" else fmtTemp(s.calibratedTemp), fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    Text(if (s.usable) fmtTemp(campus.aroundTemp(s.id)) else "–", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    // 환산한 주변 기온 아래에 센서가 잰 값을 작게 둔다.
+                    Text(com.team8.soundwalk.mock.fmtMeasuredTemp(s.temp), color = Sw.Text3, fontSize = 11.sp)
                     if (s.usable && (!campus.real || campus.trends.containsKey(s.id))) Change(s.d1h)
                 }
             }

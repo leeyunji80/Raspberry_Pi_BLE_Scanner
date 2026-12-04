@@ -1,6 +1,12 @@
 package com.team8.soundwalk.data
 
 import com.team8.soundwalk.network.HistoryResponse
+import com.team8.soundwalk.ble.SensorRegistry
+import com.team8.soundwalk.domain.SensorReading
+import com.team8.soundwalk.domain.SensorState
+import com.team8.soundwalk.domain.Source
+import com.team8.soundwalk.domain.UserState
+import com.team8.soundwalk.domain.WalkSnapshot
 import com.team8.soundwalk.network.HistoryRow
 import com.team8.soundwalk.network.MapItem
 import com.team8.soundwalk.network.SensorApi
@@ -150,6 +156,37 @@ private class FakeHistoryDao : com.team8.soundwalk.data.local.HistoryDao {
     override suspend fun cachedSensors() = ranges.map { it.sensor }.distinct()
     override suspend fun prunePoints(beforeSec: Long) { points.entries.removeIf { it.value.bucketSec < beforeSec } }
     override suspend fun pruneRanges(beforeSec: Long) { ranges.removeIf { it.endSec < beforeSec } }
+}
+
+class SnapshotUploaderTest {
+    private class FakeApi(private val response: Response<SensingResponse>) : SensorApi {
+        override suspend fun map(): List<MapItem> = error("Unexpected map request")
+        override suspend fun sensing(mac: String, sensor: String, sender: String, mode: String,
+            temp: Float, co2: Int, time: String, rssi: Int?
+        ): Response<SensingResponse> = response
+        override suspend fun history(apiKey: String, sensor: String, start: Long, end: Long,
+            limit: Int, cursor: String?
+        ): Response<HistoryResponse> = error("Unexpected history request")
+    }
+
+    @Test fun `HTTP 200과 success가 모두 확인되면 전송 대기열에서 뺀다`() = runBlocking {
+        assertEquals(0, pendingAfter(Response.success(SensingResponse("success", null, 1L, null))))
+        val errorBody = SensingResponse("error", null, null, "Storage failure")
+        assertEquals(1, pendingAfter(Response.success(errorBody)))
+        assertEquals(1, pendingAfter(Response.success(null)))
+        assertEquals(1, pendingAfter(Response.success(202, SensingResponse("success", null, 1L, null))))
+    }
+
+    private suspend fun pendingAfter(response: Response<SensingResponse>): Int {
+        val now = 1_800_000_000_000L
+        val reading = SensorReading("sensor 04", 20f, null, null, null, 600, now, Source.BLE, "02:00:00:00:00:04")
+        val snapshot = WalkSnapshot(listOf(SensorState("sensor 04", reading, -60f, 1f, 0)), UserState("sensor 04"), now)
+        var pending = -1
+        val uploader = SnapshotUploader(FakeApi(response), SensorRegistry(emptyList()), "test",
+            enabled = { true }, clock = { now }, onPending = { pending = it })
+        uploader.onSnapshot(snapshot)
+        return pending
+    }
 }
 
 class HistoryRepositoryTest {

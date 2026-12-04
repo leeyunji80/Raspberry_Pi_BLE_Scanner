@@ -39,6 +39,7 @@ data class SensorState(
     val level: Float,
     /** 마지막 측정이 몇 분 전인지(신선도). 모르면 null */
     val staleMinutes: Int?,
+    val temperatureRejected: Boolean = false,
 )
 
 /** 사용자 상태. 걷는 속도 등은 이후 위치 센서에서 채움. */

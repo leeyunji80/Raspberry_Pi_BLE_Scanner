@@ -28,6 +28,7 @@ class SnapshotUploader(
         if (!enabled() || paused()) return
         val now = clock()
         for (state in snap.sensors) {
+            if (state.temperatureRejected) continue
             val r = state.reading ?: continue
             if (r.source != Source.BLE) continue
             // opensrc 는 BLE 이름이 아니라 연구실 이름(sensor 07)으로, 연구실 센서는 광고 이름 그대로 보낸다.
@@ -53,7 +54,14 @@ class SnapshotUploader(
     private suspend fun deliver(i: UploadItem): SendResult = try {
         val r = api.sensing(i.mac, i.sensor, i.sender, "mobile", i.temp, i.co2, "%.3f".format(java.util.Locale.US, i.timeSec), i.rssi)
         when {
-            r.isSuccessful -> { log("서버로 보냄: ${i.sensor} ${"%.1f".format(i.temp)}℃"); SendResult.OK }
+            r.code() == 200 && r.body()?.status == "success" -> {
+                log("서버로 보냄: ${i.sensor} ${"%.1f".format(i.temp)}℃")
+                SendResult.OK
+            }
+            r.isSuccessful -> {
+                log("서버 저장 성공을 확인하지 못했어요(HTTP ${r.code()}): ${i.sensor}")
+                SendResult.RETRY
+            }
             r.code() in 400..499 -> { log("서버가 값을 받지 않았어요(${r.code()}): ${i.sensor}"); SendResult.DROP }
             else -> SendResult.RETRY
         }

@@ -93,14 +93,14 @@ private fun MainContent(vm: AppViewModel) {
 
     // 이어폰 확인(ON-6): 연결돼 있지 않으면 스피커로 재생할지 묻는다.
     val begin: () -> Unit = {
-        if (hasHeadphones(context)) vm.startWalk(real = !vm.demoMode) else speakerAsk = true
+        if (hasHeadphones(context)) vm.startWalk() else speakerAsk = true
     }
     // 권한 확인(ON-5): 거부하면 걷기를 시작하지 않고 설명과 설정 열기 버튼을 보여 준다.
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (hasWalkPermissions(context)) begin() else permissionNeeded = true
     }
     val startWalk: () -> Unit = {
-        if (vm.demoMode || hasWalkPermissions(context)) begin() else launcher.launch(WALK_PERMISSIONS)
+        if (hasWalkPermissions(context)) begin() else launcher.launch(WALK_PERMISSIONS)
     }
 
     BackHandler(enabled = vm.sheet != null || vm.wrappedOpen || vm.playerOpen || vm.pages.isNotEmpty() || vm.tab != Tab.HOME) {
@@ -154,7 +154,7 @@ private fun MainContent(vm: AppViewModel) {
         if (speakerAsk) AlertDialog(
             onDismissRequest = { speakerAsk = false },
             text = { Text("이어폰이 연결되지 않았어요. 스피커로 재생할까요?") },
-            confirmButton = { TextButton(onClick = { speakerAsk = false; vm.startWalk(real = !vm.demoMode) }) { Text("스피커로 시작") } },
+            confirmButton = { TextButton(onClick = { speakerAsk = false; vm.startWalk() }) { Text("스피커로 시작") } },
             dismissButton = { TextButton(onClick = { speakerAsk = false }) { Text("취소") } },
             containerColor = Sw.Sheet,
         )
@@ -192,7 +192,7 @@ private fun MiniPlayer(vm: AppViewModel) {
     }
 }
 
-/** 블루투스가 꺼져 있으면 알리고 켜는 설정으로 안내한다(EX-01, FR-UI-07). 데모 걷기 중에는 필요 없다. */
+/** 블루투스가 꺼져 있으면 알리고 켜는 설정으로 안내한다(EX-01, FR-UI-07).  */
 @Composable
 private fun StatusBanner(vm: AppViewModel) {
     val offline by com.team8.soundwalk.service.WalkState.offline.collectAsState()
@@ -204,7 +204,7 @@ private fun StatusBanner(vm: AppViewModel) {
                 .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
         )
     }
-    if (vm.demoMode || vm.bluetoothOn) return
+    if (vm.bluetoothOn) return
     val context = androidx.compose.ui.platform.LocalContext.current
     Row(
         Modifier.padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)).background(Sw.Alert.copy(alpha = .2f))

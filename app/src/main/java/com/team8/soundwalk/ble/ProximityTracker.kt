@@ -26,11 +26,26 @@ class ProximityTracker(
     private val ids = LinkedHashSet(sensorIds)
     private val lastSeen = HashMap<String, Long>()
     private val readings = HashMap<String, SensorReading>()
+    private val rejectedTemperatureAt = HashMap<String, Long>()
     private var nearest: String? = null
 
     fun onAdvertisement(sensorId: String, rssi: Int, reading: SensorReading, nowMs: Long) {
         onSignal(sensorId, rssi, nowMs)
-        onReading(reading, allowEqual = true)
+        onReading(reading)
+        val rejectedAt = rejectedTemperatureAt[sensorId]
+        if (reading.tempC != null && rejectedAt != null &&
+            reading.measuredAtMs > rejectedAt && readings[sensorId] === reading
+        ) {
+            rejectedTemperatureAt.remove(sensorId)
+        }
+    }
+
+    fun onRejectedTemperature(sensorId: String, rssi: Int, nowMs: Long, measuredAtMs: Long) {
+        onSignal(sensorId, rssi, nowMs)
+        val previousAt = readings[sensorId]?.measuredAtMs
+        if (previousAt == null || measuredAtMs >= previousAt) {
+            rejectedTemperatureAt.merge(sensorId, measuredAtMs, ::maxOf)
+        }
     }
 
     /** 온도 이상값도 거리 신호는 보존하되 정상 측정값을 덮어쓰지 않는다. */
@@ -68,6 +83,7 @@ class ProximityTracker(
                 reading = reading,
                 rssi = if (seen != null && seen + lostAfterMs + fadeMs >= nowMs) filter.get(id) else null,
                 level = levelFor(id, nowMs),
+                temperatureRejected = id in rejectedTemperatureAt,
                 staleMinutes = reading?.let { ((nowMs - it.measuredAtMs) / 60_000L).toInt().coerceAtLeast(0) },
             )
         }

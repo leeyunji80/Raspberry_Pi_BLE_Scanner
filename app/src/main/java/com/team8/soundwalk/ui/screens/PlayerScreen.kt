@@ -49,11 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.team8.soundwalk.mock.Meaning
 import com.team8.soundwalk.mock.fmtClock
-import com.team8.soundwalk.mock.fmtTemp
+import com.team8.soundwalk.mock.fmtAroundTemp
 import com.team8.soundwalk.mock.fmtSensorTemp
 import com.team8.soundwalk.mock.genreName
 import com.team8.soundwalk.mock.meanings
-import com.team8.soundwalk.mock.positionOnPath
 import com.team8.soundwalk.mock.sensorCover
 import com.team8.soundwalk.preprocess.SensorCalibration
 import com.team8.soundwalk.ui.AppViewModel
@@ -121,10 +120,10 @@ private fun WalkingPlayer(vm: AppViewModel) {
     val zoneId = live.zone
     val zone = zoneId?.let { campus.sensor(it) }
     val audible = live.levels.filter { it.second > 0.02f }.sortedByDescending { it.second }
-    val demoPair = audible.filter { (_, level) -> level >= 0.40f }.take(2).takeIf {
-        !live.real && it.size == 2 && it.any { (id, _) -> id == zoneId }
+    val nearbyPair = audible.filter { (_, level) -> level >= 0.40f }.take(2).takeIf {
+        live.nearest != null && it.size == 2 && it.any { (id, _) -> id == zoneId }
     }
-    val areaTitle = demoPair?.sortedBy { it.first }
+    val areaTitle = nearbyPair?.sortedBy { it.first }
         ?.let { (first, second) ->
             val firstName = campus.sensor(first.first).name
             val lastChar = firstName.lastOrNull()
@@ -142,7 +141,7 @@ private fun WalkingPlayer(vm: AppViewModel) {
                 SwIconButton(Icons.Filled.KeyboardArrowDown, "걷는 중 화면 내리기", { vm.changePlayerOpen(false) }, size = 28.dp)
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        (if (live.paused) "잠시 멈춤" else "걷는 중") + if (live.real) "" else " · 데모",
+                        if (live.paused) "잠시 멈춤" else "걷는 중",
                         color = Sw.Text2, fontSize = 12.sp,
                     )
                     Text(fmtClock(live.elapsed), fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.semantics { contentDescription = "걸은 시간 ${fmtClock(live.elapsed)}" })
@@ -183,7 +182,7 @@ private fun WalkingPlayer(vm: AppViewModel) {
                 Spacer(Modifier.height(12.dp))
                 if (zone != null && zoneId != null) {
                     Card("구역 환경") {
-                        if (demoPair != null) {
+                        if (nearbyPair != null) {
                             Text(
                                 zone.name,
                                 color = Sw.Text2, fontSize = 13.sp,
@@ -192,7 +191,12 @@ private fun WalkingPlayer(vm: AppViewModel) {
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                WalkingMetric("온도", fmtTemp(zone.calibratedTemp), Modifier.weight(1f))
+                                WalkingMetric(
+                                    "주변 온도",
+                                    if (zone.usable) fmtAroundTemp(campus.aroundTemp(zoneId))
+                                    else zone.problemText ?: "온도 데이터 없음",
+                                    Modifier.weight(1f),
+                                )
                                 if (zone.co2 >= 0) {
                                     WalkingMetric(
                                         if (zone.co2Kind == "eCO2") "eCO₂ (추정)" else "CO₂",
@@ -211,20 +215,20 @@ private fun WalkingPlayer(vm: AppViewModel) {
                                 Text(extra.joinToString(" · "), color = Sw.Text2, fontSize = 13.sp)
                             }
 
-                            val source = zone.problemText ?: when {
-                                !live.real -> "데모 데이터"
-                                live.nearest == zoneId -> "방금 수신"
-                                else -> "서버 데이터"
-                            }
-                            val rank = if (zone.usable) "캠퍼스 온도 ${campus.rank(zoneId)}위" else null
-                            Text(listOfNotNull(source, rank).joinToString(" · "), color = Sw.Text2, fontSize = 13.sp)
+                            if (zone.usable) {
+                                val source = if (live.nearest == zoneId) "방금 수신" else "서버 데이터"
+                                Text(
+                                    "$source · 캠퍼스 온도 ${campus.rank(zoneId)}위",
+                                    color = Sw.Text2, fontSize = 13.sp,
+                                )
 
-                            val offset = SensorCalibration.offset(zone.id)
-                            val offsetQualifier = if (SensorCalibration.hasVerifiedOffset(zone.id)) "" else " (공통 추정)"
-                            Text(
-                                "센서 원값 ${fmtSensorTemp(zone.temp)} · 보정 편차 ${fmtSensorTemp(offset)}$offsetQualifier",
-                                color = Sw.Text2, fontSize = 12.sp,
-                            )
+                                val offset = SensorCalibration.offset(zone.id)
+                                val offsetQualifier = if (SensorCalibration.hasVerifiedOffset(zone.id)) "" else " (공통 추정)"
+                                Text(
+                                    "센서 원값 ${fmtSensorTemp(zone.temp)} · 보정 편차 ${fmtSensorTemp(offset)}$offsetQualifier",
+                                    color = Sw.Text2, fontSize = 12.sp,
+                                )
+                            }
                         }
                     }
                 }
@@ -244,8 +248,8 @@ private fun WalkingPlayer(vm: AppViewModel) {
                     val gps = vm.myPosition
                     CampusMap(
                         campus, vm.heard, path = null,
-                        me = if (live.real) gps?.let { it.x to it.y } else campus.positionOnPath(live.dist),
-                        levels = live.levels.toMap(), meRadius = if (live.real) gps?.accuracyUnits ?: 0f else 0f,
+                        me = gps?.let { it.x to it.y },
+                        levels = live.levels.toMap(), meRadius = gps?.accuracyUnits ?: 0f,
                     )
                 }
                 Text(

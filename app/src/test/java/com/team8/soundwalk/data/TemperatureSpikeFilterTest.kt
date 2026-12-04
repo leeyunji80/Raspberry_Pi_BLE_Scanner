@@ -10,6 +10,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TemperatureSpikeFilterTest {
+    @Test fun sameTimestampStillChecksRawTemperatureRange() {
+        val f = TemperatureSpikeFilter()
+        assertEquals(Result.ACCEPT, f.check("opensrc4", 1, 1, 20f))
+        assertEquals(Result.OUT_OF_RANGE, f.check("opensrc4", 1, 2, 73f))
+    }
+
+    @Test fun rejectedTemperatureKeepsSignalUntilNewValidMeasurement() {
+        val tracker = ProximityTracker(listOf("a"), filter = RssiFilter(alpha = 1f))
+        val reading = SensorReading("a", 20f, null, null, null, 700, 100, Source.BLE)
+        tracker.onAdvertisement("a", -55, reading, 100)
+        tracker.onRejectedTemperature("a", -55, 200, 100)
+        tracker.onAdvertisement("a", -55, reading.copy(tempC = 21f), 300)
+        val rejected = tracker.snapshot(300).sensors.single()
+        assertEquals(1f, rejected.level, 0.001f)
+        assertEquals(20f, rejected.reading!!.tempC!!, 0.001f)
+        assertTrue(rejected.temperatureRejected)
+        tracker.onAdvertisement("a", -55, reading.copy(tempC = 21f, measuredAtMs = 400), 400)
+        assertFalse(tracker.snapshot(400).sensors.single().temperatureRejected)
+    }
     @Test fun spikeIsRejectedAndDoesNotPolluteBaseline() {
         val f = TemperatureSpikeFilter()
         assertEquals(Result.ACCEPT, f.check("a",1,1,10.1f))

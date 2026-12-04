@@ -16,6 +16,9 @@ object CampusMapper {
     private val LAB_NAME = Regex("^sensor\\s*0*(\\d{1,2})$", RegexOption.IGNORE_CASE)
 
     /** 연구실 이름을 `sensor 07` 형식으로 맞춘다. 센서가 아니면 null(pws01, vs01 등은 미사용). */
+    /** 이보다 오래된 측정은 "지금 값"으로 보지 않는다(1시간, DP-6) */
+    const val STALE_MS = 3_600_000L
+
     fun normalizeLab(name: String?): String? {
         val m = LAB_NAME.matchEntire(name?.trim().orEmpty()) ?: return null
         return "sensor %02d".format(m.groupValues[1].toInt())
@@ -74,9 +77,10 @@ object CampusMapper {
             val id = idOf(lab)
             val no = lab.removePrefix("sensor ")
             val mock = BASE_SENSORS.firstOrNull { it.id == id && OPENSRC_LAB_TO_ID.containsValue(id) }
-            val hours = if (m.fresh == false) {
-                if (t == Long.MIN_VALUE) 2 else max(1, ((nowMs - t) / 3_600_000L).toInt())
-            } else 0
+            // 서버의 fresh 표시뿐 아니라 실제 측정 시각도 본다. 측정이 1시간보다 오래됐으면 지금 값이 아니다(DP-6).
+            val ageMs = if (t == Long.MIN_VALUE) null else nowMs - t
+            val stale = m.fresh == false || (ageMs != null && ageMs > STALE_MS)
+            val hours = if (!stale) 0 else if (ageMs == null) 2 else max(1, (ageMs / 3_600_000L).toInt())
             MockSensor(
                 id = id, no = no, name = mock?.name ?: "센서 $no",
                 temp = m.temperature!!.toFloat(), hum = -1, d1h = 0f, staleHours = hours,

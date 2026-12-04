@@ -26,9 +26,9 @@ class BasisTextTest {
         assertEquals("1시간 안에 갱신된 2곳 기준 · 11:41~11:42 측정", c.basisText(now))
     }
 
-    @Test fun `갱신 중인 센서가 없으면 최근 값 기준이라고 밝힌다`() {
+    @Test fun `갱신 중인 센서가 없으면 비교할 수 없다고 밝힌다`() {
         val c = Campus(listOf(s("x04", 5f, 4, "Wed Nov 25 07:30:01 2026")), real = true)
-        assertEquals("지금 갱신 중인 센서가 없어 최근 값 1곳 기준 · 07:30 측정", c.basisText(now))
+        assertEquals("비교 가능한 최신 온도 데이터 없음", c.basisText(now))
     }
 
     @Test fun `목업이면 기준 문구가 없다`() {
