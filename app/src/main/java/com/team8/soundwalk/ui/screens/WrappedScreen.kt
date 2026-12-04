@@ -3,6 +3,7 @@ package com.team8.soundwalk.ui.screens
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -36,6 +38,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +71,10 @@ fun WrappedScreen(vm: AppViewModel) {
 
     Box(Modifier.fillMaxSize().background(Sw.Bg)) {
         HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+            if (page == 1) {
+                WalkingTimeCard(stats.totalSeconds / 60, stats.count, stats.heardCount)
+                return@HorizontalPager
+            }
             if (page == 3) {
                 val walk = stats.coldest
                 ColdestWalkCard(walk?.title, walk?.let { vm.campus.walkAverage(it) })
@@ -82,7 +92,6 @@ fun WrappedScreen(vm: AppViewModel) {
                     0 -> Card(on, "2026 가을 학기", "나의\n캠퍼스 사운드워크", "${stats.count}번 걸으며 캠퍼스의 소리를 모았어요") {
                         Cover(CoverSpec(WRAPPED_TONE, stats.favorite, 99), Modifier.fillMaxWidth(.7f).clip(RoundedCornerShape(10.dp)))
                     }
-                    1 -> Card(on, "걸은 시간", "${stats.totalSeconds / 60}분", "${stats.count}번의 걷기, 센서 ${stats.heardCount}곳을 들었어요") {}
                     2 -> Card(on, "가장 많이 들은 센서", stats.top.firstOrNull()?.first?.name ?: "-", "") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             stats.top.forEachIndexed { i, (s, n) -> Text("${i + 1}  ${s.name}  ·  ${n}번", color = on, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
@@ -109,6 +118,87 @@ fun WrappedScreen(vm: AppViewModel) {
             }
             SwIconButton(Icons.Filled.Close, "랩드 닫기", { vm.changeWrappedOpen(false) })
         }
+    }
+}
+
+@Composable
+private fun WalkingTimeCard(minutes: Int, walks: Int, sensors: Int) {
+    val shoe = rememberStickerArtwork("wrapped_walk_shoe")
+    val minutesText = minutes.toString()
+    val timeSize = if (minutesText.length <= 4) 94.sp else 64.sp
+
+    Column(
+        modifier = Modifier.fillMaxSize()
+            .background(Color(0xFFDB6A2A))
+            .verticalScroll(rememberScrollState())
+            .padding(top = 132.dp, bottom = 44.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 28.dp)) {
+            Text("나의 캠퍼스 사운드워크", color = Color.White, fontSize = 17.sp)
+            Spacer(Modifier.height(18.dp))
+            Text("총 걸은 시간", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    minutesText, color = Color.White, fontSize = timeSize, lineHeight = timeSize,
+                    fontWeight = FontWeight.ExtraBold, modifier = Modifier.alignByBaseline(),
+                )
+                Text("분", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.Bold, modifier = Modifier.alignByBaseline())
+            }
+        }
+
+        Box(Modifier.fillMaxWidth().aspectRatio(1.45f), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val route = Path().apply {
+                    moveTo(-.03f * w, .87f * h)
+                    cubicTo(.13f * w, .99f * h, .42f * w, .80f * h, .38f * w, .63f * h)
+                    cubicTo(.34f * w, .47f * h, .08f * w, .19f * h, .31f * w, .16f * h)
+                    cubicTo(.71f * w, .10f * h, .84f * w, .60f * h, 1.01f * w, .02f * h)
+                }
+                drawPath(
+                    path = route,
+                    color = Color(0xFFFFE1A9),
+                    style = Stroke(
+                        width = 4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 10.dp.toPx())),
+                    ),
+                )
+            }
+            if (shoe != null) {
+                Image(
+                    bitmap = shoe, contentDescription = null,
+                    modifier = Modifier.fillMaxWidth(.58f).aspectRatio(1.25f).rotate(-12f),
+                )
+            }
+        }
+
+        val divider = Color.White.copy(alpha = .40f)
+        Column(Modifier.padding(horizontal = 36.dp)) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(divider))
+            Spacer(Modifier.height(20.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                WalkingTimeStat(walks, "번", "캠퍼스 산책", Modifier.weight(1f))
+                Box(Modifier.width(1.dp).height(64.dp).background(divider))
+                WalkingTimeStat(sensors, "곳", "감상한 센서", Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WalkingTimeStat(value: Int, unit: String, label: String, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                value.toString(), color = Color.White, fontSize = 42.sp,
+                fontWeight = FontWeight.ExtraBold, modifier = Modifier.alignByBaseline(),
+            )
+            Text(unit, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.alignByBaseline())
+        }
+        Text(label, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
     }
 }
 
