@@ -70,12 +70,13 @@ private fun WalkEntity.toWalk(passes: List<WalkPassEntity>) = Walk(
     id = id, title = title, date = date, time = startTime, genre = genre, seconds = seconds,
     sensorIds = passes.sortedBy { it.order }.map { it.sensorId }, offset = 0f, saved = saved,
     passes = passes.sortedBy { it.order }.map { WalkPass(it.sensorId, it.atMs, it.temp, it.co2, it.co2Kind, it.humidity) },
-    avgSpeed = avgSpeed, seed = seed,
+    avgSpeed = avgSpeed, seed = seed, representativeSensorId = representativeSensorId,
 )
 
 private fun Walk.toEntity(segments: List<GenreSegment>) = WalkEntity(
     id = id, title = title, date = date, startTime = time, genre = genre,
     genreSegments = WalkRepository.encode(segments), seconds = seconds, avgSpeed = avgSpeed, seed = seed, saved = saved,
+    representativeSensorId = representativeSensorId,
 )
 
 private fun WalkPass.toEntity(walkId: String, order: Int) =

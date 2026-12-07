@@ -3,9 +3,12 @@ package com.team8.soundwalk.ui.components
 import android.annotation.SuppressLint
 import android.content.res.AssetManager
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
@@ -36,7 +40,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import com.team8.soundwalk.R
 import com.team8.soundwalk.mock.CoverSpec
@@ -76,6 +80,11 @@ fun Cover(spec: CoverSpec, modifier: Modifier = Modifier) {
             SensorPhotoCover(photo, spec, modifier)
             return
         }
+    }
+
+    if (spec.useShoeFallback) {
+        WalkingShoeCover(modifier)
+        return
     }
 
     val c = toneColors(spec.tone)
@@ -176,6 +185,94 @@ private fun DrawScope.wrapped(s: Float, ink: Color, bg: Color) {
     drawCircle(ink, radius = 6 * s, center = Offset(50 * s, 50 * s))
 }
 
+@Composable
+private fun WalkingShoeCover(modifier: Modifier) {
+    val shoe = rememberStickerArtwork(R.drawable.wrapped_walk_shoe)
+    Box(
+        modifier.aspectRatio(1f).background(Color(0xFFDB6A2A)),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (shoe != null) {
+            Image(shoe, contentDescription = null, modifier = Modifier.fillMaxSize(.86f))
+        }
+    }
+}
+
+@Composable
+internal fun rememberStickerArtwork(imageId: Int, preserveWhiteDetails: Boolean = true): ImageBitmap? {
+    val resources = LocalResources.current
+    return remember(resources, imageId, preserveWhiteDetails) {
+        BitmapFactory.decodeResource(resources, imageId)?.let {
+            trimSticker(it, preserveWhiteDetails).asImageBitmap()
+        }
+    }
+}
+
+private fun trimSticker(bitmap: Bitmap, preserveWhiteDetails: Boolean): Bitmap {
+    val width = bitmap.width
+    val height = bitmap.height
+    val pixels = IntArray(width * height)
+    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+
+    val whiteMatte = listOf(0, width - 1, pixels.size - width, pixels.lastIndex).all {
+        AndroidColor.alpha(pixels[it]) == 255 && isNearWhite(pixels[it])
+    }
+    if (whiteMatte && preserveWhiteDetails) removeOuterWhiteMatte(pixels, width, height)
+    var left = width
+    var top = height
+    var right = -1
+    var bottom = -1
+    pixels.forEachIndexed { index, pixel ->
+        if (whiteMatte && !preserveWhiteDetails && isNearWhite(pixel)) pixels[index] = AndroidColor.TRANSPARENT
+        if (AndroidColor.alpha(pixels[index]) > 16) {
+            val x = index % width
+            val y = index / width
+            left = minOf(left, x)
+            top = minOf(top, y)
+            right = maxOf(right, x)
+            bottom = maxOf(bottom, y)
+        }
+    }
+    if (right < left || bottom < top) return bitmap
+    return Bitmap.createBitmap(
+        pixels, top * width + left, width, right - left + 1, bottom - top + 1,
+        Bitmap.Config.ARGB_8888,
+    )
+}
+
+private fun removeOuterWhiteMatte(pixels: IntArray, width: Int, height: Int) {
+    val pending = IntArray(pixels.size)
+    var head = 0
+    var tail = 0
+    fun enqueue(index: Int) {
+        val pixel = pixels[index]
+        if (AndroidColor.alpha(pixel) == 255 && isNearWhite(pixel)) {
+            pixels[index] = AndroidColor.TRANSPARENT
+            pending[tail++] = index
+        }
+    }
+
+    for (x in 0 until width) {
+        enqueue(x)
+        enqueue((height - 1) * width + x)
+    }
+    for (y in 0 until height) {
+        enqueue(y * width)
+        enqueue(y * width + width - 1)
+    }
+    while (head < tail) {
+        val index = pending[head++]
+        val x = index % width
+        if (x > 0) enqueue(index - 1)
+        if (x < width - 1) enqueue(index + 1)
+        if (index >= width) enqueue(index - width)
+        if (index < pixels.size - width) enqueue(index + width)
+    }
+}
+
+private fun isNearWhite(pixel: Int): Boolean =
+    AndroidColor.red(pixel) >= 245 && AndroidColor.green(pixel) >= 245 && AndroidColor.blue(pixel) >= 245
+
 private val sensorPhotoId = Regex("[sx][0-9]{1,2}")
 
 @Composable
@@ -210,7 +307,7 @@ private fun loadSensorPhoto(assets: AssetManager, sensorId: String): ImageBitmap
 private fun SensorPhotoCover(photo: ImageBitmap, spec: CoverSpec, modifier: Modifier) {
     val resources = LocalResources.current
     val packageName = LocalContext.current.packageName
-    val temperatureId = when (spec.tone) {
+    val temperatureId = when (spec.stickerTone) {
         1 -> R.drawable.wrapped_weather_snowflake
         2 -> R.drawable.wrapped_weather_wind
         3 -> R.drawable.wrapped_weather_sun
@@ -228,33 +325,36 @@ private fun SensorPhotoCover(photo: ImageBitmap, spec: CoverSpec, modifier: Modi
     }
     val temperature = if (temperatureId != 0) ImageBitmap.imageResource(temperatureId) else null
     val genre = if (genreId != null) ImageBitmap.imageResource(genreId) else null
+    val temperatureBounds = remember(temperature) { temperature?.visibleBounds() }
+    val genreBounds = remember(genre) { genre?.visibleBounds() }
     val (temperaturePlacement, genrePlacement) = remember(spec.seed) {
         val random = SeededRng(spec.seed)
         val corner = (random.next() * 4).toInt().coerceAtMost(3)
-        random.stickerPlacement(corner, .275f) to random.stickerPlacement(3 - corner, .325f)
+        random.stickerPlacement(corner, .34f) to random.stickerPlacement(3 - corner, .38f)
     }
     val textMeasurer = rememberTextMeasurer()
 
     Box(modifier.aspectRatio(1f).clipToBounds()) {
         Image(photo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         Canvas(Modifier.fillMaxSize()) {
-            if (temperature != null) {
-                drawSticker(temperature, temperaturePlacement)
+            if (temperature != null && temperatureBounds != null) {
+                drawSticker(temperature, temperatureBounds, temperaturePlacement)
             } else {
-                val center = temperaturePlacement.center(size)
                 val label = textMeasurer.measure(
                     "?",
                     style = TextStyle(
                         color = Color.White,
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = (size.width * .17f).toSp(),
+                        fontSize = (size.width * .21f).toSp(),
                     ),
                 )
+                val labelSize = Size(label.size.width.toFloat(), label.size.height.toFloat())
+                val center = temperaturePlacement.center(size, labelSize)
                 rotate(temperaturePlacement.angle, center) {
-                    drawText(label, topLeft = center - Offset(label.size.width / 2f, label.size.height / 2f))
+                    drawText(label, topLeft = center - Offset(labelSize.width / 2f, labelSize.height / 2f))
                 }
             }
-            if (genre != null) drawSticker(genre, genrePlacement)
+            if (genre != null && genreBounds != null) drawSticker(genre, genreBounds, genrePlacement)
         }
     }
 }
@@ -272,12 +372,14 @@ private data class StickerPlacement(
     val edgeY: Float,
     val angle: Float,
 ) {
-    fun center(size: Size): Offset {
+    fun center(size: Size, artwork: Size): Offset {
         val radians = angle * PI / 180
-        // Use the rotated square envelope so the center does not depend on the current PNG.
-        val extent = size.width * widthFraction / 2 * (abs(cos(radians)) + abs(sin(radians))).toFloat()
-        val insetX = size.width * edgeX + extent
-        val insetY = size.width * edgeY + extent
+        val cosAngle = abs(cos(radians)).toFloat()
+        val sinAngle = abs(sin(radians)).toFloat()
+        val halfWidth = (artwork.width * cosAngle + artwork.height * sinAngle) / 2
+        val halfHeight = (artwork.width * sinAngle + artwork.height * cosAngle) / 2
+        val insetX = size.width * edgeX + halfWidth
+        val insetY = size.width * edgeY + halfHeight
         return Offset(if (onLeft) insetX else size.width - insetX, if (onTop) insetY else size.height - insetY)
     }
 }
@@ -298,29 +400,54 @@ private val shadowSamples = listOf(
     Offset(-1f, 1f), Offset(0f, 1f), Offset(1f, 1f),
 )
 
-private fun DrawScope.drawSticker(image: ImageBitmap, placement: StickerPlacement) {
-    val center = placement.center(size)
+private fun ImageBitmap.visibleBounds(): IntRect? {
+    val pixels = IntArray(width * height)
+    readPixels(pixels)
+    var left = width
+    var top = height
+    var right = 0
+    var bottom = 0
+    pixels.forEachIndexed { index, pixel ->
+        if ((pixel ushr 24) != 0) {
+            val x = index % width
+            val y = index / width
+            left = minOf(left, x)
+            top = minOf(top, y)
+            right = maxOf(right, x + 1)
+            bottom = maxOf(bottom, y + 1)
+        }
+    }
+    return if (left < right && top < bottom) IntRect(left, top, right, bottom) else null
+}
+
+private fun DrawScope.drawSticker(image: ImageBitmap, visible: IntRect, placement: StickerPlacement) {
     val scale = size.width * placement.widthFraction / maxOf(image.width, image.height)
     val bounds = IntSize(
         (image.width * scale).roundToInt().coerceAtLeast(1),
         (image.height * scale).roundToInt().coerceAtLeast(1),
     )
-    val topLeft = IntOffset(
-        (center.x - bounds.width / 2f).roundToInt(),
-        (center.y - bounds.height / 2f).roundToInt(),
-    )
+    val scaleX = bounds.width.toFloat() / image.width
+    val scaleY = bounds.height.toFloat() / image.height
+    val artwork = Size(visible.width * scaleX, visible.height * scaleY)
+    val center = placement.center(size, artwork)
+    // Draw the original PNG at its existing scale, anchored to the visible pixels.
+    val left = center.x - (visible.left + visible.width / 2f) * scaleX
+    val top = center.y - (visible.top + visible.height / 2f) * scaleY
+
     rotate(placement.angle, center) {
-        // Spread faint copies of the original PNG alpha silhouette to soften the shadow.
-        val blur = size.width * .007f
-        shadowSamples.forEach { sample ->
-            translate(sample.x * blur, (sample.y + 1f) * blur) {
-                drawImage(
-                    image, dstOffset = topLeft, dstSize = bounds,
-                    alpha = .014f, colorFilter = stickerShadow, filterQuality = FilterQuality.Medium,
-                )
+        translate(left, top) {
+            // Spread faint copies of the original PNG alpha silhouette to soften the shadow.
+            val blur = size.width * .007f
+            shadowSamples.forEach { sample ->
+                translate(sample.x * blur, (sample.y + 1f) * blur) {
+                    drawImage(
+                        image, dstSize = bounds,
+                        alpha = .014f, colorFilter = stickerShadow, filterQuality = FilterQuality.Medium,
+                    )
+                }
             }
+            drawImage(image, dstSize = bounds, filterQuality = FilterQuality.Medium)
         }
-        drawImage(image, dstOffset = topLeft, dstSize = bounds, filterQuality = FilterQuality.Medium)
     }
 }
 

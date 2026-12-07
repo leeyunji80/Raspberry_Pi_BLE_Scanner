@@ -308,7 +308,14 @@ data class LiveValue(
     val temperatureRejected: Boolean,
 )
 
-data class CoverSpec(val tone: Int, val genre: String, val seed: Int, val sensorId: String? = null)
+data class CoverSpec(
+    val tone: Int,
+    val genre: String,
+    val seed: Int,
+    val sensorId: String? = null,
+    val stickerTone: Int = tone,
+    val useShoeFallback: Boolean = false,
+)
 
 fun sensorCover(campus: Campus, id: String, genre: String) = CoverSpec(campus.tone(id), genre, fnv(id), sensorId = id)
 
@@ -324,6 +331,7 @@ data class Walk(
     val passes: List<WalkPass> = emptyList(),
     val avgSpeed: Float? = null,
     val seed: Int = 0,
+    val representativeSensorId: String? = null,
 )
 
 val INITIAL_WALKS = listOf(
@@ -351,7 +359,18 @@ fun Campus.walkUsable(w: Walk) = w.sensorIds.filter { walkCalibratedTemp(w, it) 
 fun Campus.walkAverage(w: Walk) = walkUsable(w).mapNotNull { walkCalibratedTemp(w, it) }.average().toFloat()
 fun Campus.walkWarm(w: Walk) = walkUsable(w).maxByOrNull { walkCalibratedTemp(w, it)!! }
 fun Campus.walkCold(w: Walk) = walkUsable(w).minByOrNull { walkCalibratedTemp(w, it)!! }
-fun Campus.walkCover(w: Walk, genre: String = w.genre) = CoverSpec(toneOfTemp(walkAverage(w)), genre, fnv(w.id))
+fun Campus.walkCover(w: Walk, genre: String = w.genre): CoverSpec {
+    val sensorId = w.representativeSensorId?.takeIf { it in w.sensorIds } ?: w.sensorIds.firstOrNull()
+    val walkTone = toneOfTemp(walkAverage(w))
+    return CoverSpec(
+        tone = walkTone,
+        genre = genre,
+        seed = fnv(sensorId ?: w.id),
+        sensorId = sensorId,
+        stickerTone = sensorId?.let { tone(it) } ?: walkTone,
+        useShoeFallback = true,
+    )
+}
 
 val DAY_NAMES = listOf("일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일")
 fun parseDate(s: String): LocalDate = LocalDate.parse(s)

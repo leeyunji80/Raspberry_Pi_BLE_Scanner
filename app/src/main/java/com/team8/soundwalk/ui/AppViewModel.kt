@@ -199,6 +199,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 마지막으로 음악 변수를 보낸 구역. 구역이 바뀌면 1초를 기다리지 않고 바로 보낸다. */
     private var paramZone: String? = null
     private val passLog = ArrayList<WalkPass>()
+    private val sensorListeningTicks = HashMap<String, Int>()
     private val segments = ArrayList<GenreSegment>()
     private val speedSamples = ArrayList<Float>()
     private var walkStartMs = 0L
@@ -392,6 +393,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playerOpen = true
         lastZoneAnnounced = null; silentAnnounced = false
         passLog.clear(); speedSamples.clear(); smoother.clear()
+        sensorListeningTicks.clear()
         walkStartMs = System.currentTimeMillis()
         walkStartClock = LocalTime.now().let { "%02d:%02d".format(it.hour, it.minute) }
         segments.clear(); segments += GenreSegment(genre, walkStartMs)
@@ -430,6 +432,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             sensorIds = passLog.map { it.sensorId }, offset = 0f, saved = false,
             passes = passLog.toList(), avgSpeed = speedSamples.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
             seed = (endMs % Int.MAX_VALUE).toInt(),
+            representativeSensorId = passLog.maxByOrNull { sensorListeningTicks[it.sensorId] ?: 0 }?.sensorId,
         )
         walks = listOf(w) + walks
         val segs = segments.toList()
@@ -639,7 +642,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 들어 본 센서(WK-8): 정규화 음량 0.5 이상(약 -72dBm 이상)이면 들어 본 센서로 기록하고 그때 값을 걷기에 남긴다. */
     private fun noteHeard(l: Live) {
         val c = campus
-        l.levels.filter { it.second >= 0.5f && it.first !in l.passed }.forEach { (id, _) ->
+        l.levels.filter { it.second >= 0.5f }.forEach { (id, _) ->
+            sensorListeningTicks[id] = (sensorListeningTicks[id] ?: 0) + 1
+            if (id in l.passed) return@forEach
             val s = c.sensor(id)
             passLog += WalkPass(id, System.currentTimeMillis(), s.temp.takeIf { s.usable }, s.co2.takeIf { it >= 0 }, s.co2Kind, s.hum.takeIf { it >= 0 }?.toFloat())
             live = live?.copy(passed = (live?.passed ?: emptyList()) + id)

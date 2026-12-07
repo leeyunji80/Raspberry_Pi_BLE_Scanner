@@ -1,7 +1,5 @@
 package com.team8.soundwalk.ui.screens
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -52,18 +50,15 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +76,7 @@ import com.team8.soundwalk.ui.AppViewModel
 import com.team8.soundwalk.ui.components.Cover
 import com.team8.soundwalk.ui.components.SwIconButton
 import com.team8.soundwalk.ui.components.rememberSensorPhoto
+import com.team8.soundwalk.ui.components.rememberStickerArtwork
 import com.team8.soundwalk.ui.theme.Sw
 import com.team8.soundwalk.ui.theme.WRAPPED_TONE
 import com.team8.soundwalk.ui.theme.toneColors
@@ -568,81 +564,6 @@ private fun WeatherStickers(imageId: Int) {
         }
     }
 }
-
-@Composable
-private fun rememberStickerArtwork(imageId: Int, preserveWhiteDetails: Boolean = true): ImageBitmap? {
-    val resources = LocalResources.current
-    return remember(resources, imageId, preserveWhiteDetails) {
-        BitmapFactory.decodeResource(resources, imageId)?.let {
-            trimSticker(it, preserveWhiteDetails).asImageBitmap()
-        }
-    }
-}
-
-private fun trimSticker(bitmap: Bitmap, preserveWhiteDetails: Boolean): Bitmap {
-    val width = bitmap.width
-    val height = bitmap.height
-    val pixels = IntArray(width * height)
-    bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
-
-    val whiteMatte = listOf(0, width - 1, pixels.size - width, pixels.lastIndex).all {
-        AndroidColor.alpha(pixels[it]) == 255 && isNearWhite(pixels[it])
-    }
-    if (whiteMatte && preserveWhiteDetails) removeOuterWhiteMatte(pixels, width, height)
-    var left = width
-    var top = height
-    var right = -1
-    var bottom = -1
-    pixels.forEachIndexed { index, pixel ->
-        if (whiteMatte && !preserveWhiteDetails && isNearWhite(pixel)) pixels[index] = AndroidColor.TRANSPARENT
-        if (AndroidColor.alpha(pixels[index]) > 16) {
-            val x = index % width
-            val y = index / width
-            left = minOf(left, x)
-            top = minOf(top, y)
-            right = maxOf(right, x)
-            bottom = maxOf(bottom, y)
-        }
-    }
-    if (right < left || bottom < top) return bitmap
-    return Bitmap.createBitmap(
-        pixels, top * width + left, width, right - left + 1, bottom - top + 1,
-        Bitmap.Config.ARGB_8888,
-    )
-}
-
-private fun removeOuterWhiteMatte(pixels: IntArray, width: Int, height: Int) {
-    val pending = IntArray(pixels.size)
-    var head = 0
-    var tail = 0
-    fun enqueue(index: Int) {
-        val pixel = pixels[index]
-        if (AndroidColor.alpha(pixel) == 255 && isNearWhite(pixel)) {
-            pixels[index] = AndroidColor.TRANSPARENT
-            pending[tail++] = index
-        }
-    }
-
-    for (x in 0 until width) {
-        enqueue(x)
-        enqueue((height - 1) * width + x)
-    }
-    for (y in 0 until height) {
-        enqueue(y * width)
-        enqueue(y * width + width - 1)
-    }
-    while (head < tail) {
-        val index = pending[head++]
-        val x = index % width
-        if (x > 0) enqueue(index - 1)
-        if (x < width - 1) enqueue(index + 1)
-        if (index >= width) enqueue(index - width)
-        if (index < pixels.size - width) enqueue(index + width)
-    }
-}
-
-private fun isNearWhite(pixel: Int): Boolean =
-    AndroidColor.red(pixel) >= 245 && AndroidColor.green(pixel) >= 245 && AndroidColor.blue(pixel) >= 245
 
 private fun wrappedBackground(base: Color, saturationBoost: Float): Brush {
     val hsv = FloatArray(3)

@@ -13,6 +13,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * 걷기 한 번(RC-8, 6.6절 "걷기 기록 데이터 항목").
@@ -35,6 +37,7 @@ data class WalkEntity(
     val avgSpeed: Float?,
     val seed: Int,
     val saved: Boolean,
+    val representativeSensorId: String? = null,
 )
 
 /** 걷기 중 지난 센서와 그때의 값. 걷기를 지우면 함께 지워진다(CASCADE). */
@@ -123,7 +126,7 @@ interface HistoryDao {
     suspend fun pruneRanges(beforeSec: Long)
 }
 
-@Database(entities = [WalkEntity::class, WalkPassEntity::class, HistoryPointEntity::class, HistoryRangeEntity::class], version = 1, exportSchema = false)
+@Database(entities = [WalkEntity::class, WalkPassEntity::class, HistoryPointEntity::class, HistoryRangeEntity::class], version = 2, exportSchema = false)
 abstract class WalkDatabase : RoomDatabase() {
     abstract fun walks(): WalkDao
     abstract fun history(): HistoryDao
@@ -131,8 +134,16 @@ abstract class WalkDatabase : RoomDatabase() {
     companion object {
         @Volatile private var instance: WalkDatabase? = null
 
+        private val addRepresentativeSensor = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE walk ADD COLUMN representativeSensorId TEXT")
+            }
+        }
+
         fun get(context: Context): WalkDatabase = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(context.applicationContext, WalkDatabase::class.java, "soundwalk.db").build().also { instance = it }
+            instance ?: Room.databaseBuilder(context.applicationContext, WalkDatabase::class.java, "soundwalk.db")
+                .addMigrations(addRepresentativeSensor)
+                .build().also { instance = it }
         }
     }
 }
