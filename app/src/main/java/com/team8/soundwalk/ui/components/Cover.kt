@@ -1,21 +1,55 @@
 package com.team8.soundwalk.ui.components
 
+import android.annotation.SuppressLint
+import android.content.res.AssetManager
+import android.content.res.Resources
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.team8.soundwalk.R
 import com.team8.soundwalk.mock.CoverSpec
 import com.team8.soundwalk.ui.theme.WRAPPED_TONE
 import com.team8.soundwalk.ui.theme.toneColors
+import java.io.IOException
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** 프로토타입의 mulberry32 와 같은 시드 기반 난수. 같은 시드면 항상 같은 그림이 나온다. */
 class SeededRng(seed: Int) {
@@ -35,6 +69,15 @@ class SeededRng(seed: Int) {
  */
 @Composable
 fun Cover(spec: CoverSpec, modifier: Modifier = Modifier) {
+    val sensorId = spec.sensorId
+    if (sensorId != null) {
+        val photo = rememberSensorPhoto(sensorId)
+        if (photo != null) {
+            SensorPhotoCover(photo, spec, modifier)
+            return
+        }
+    }
+
     val c = toneColors(spec.tone)
     Canvas(modifier.aspectRatio(1f)) {
         val s = size.width / 100f
@@ -132,3 +175,152 @@ private fun DrawScope.wrapped(s: Float, ink: Color, bg: Color) {
     }
     drawCircle(ink, radius = 6 * s, center = Offset(50 * s, 50 * s))
 }
+
+private val sensorPhotoId = Regex("[sx][0-9]{1,2}")
+
+@Composable
+internal fun rememberSensorPhoto(sensorId: String): ImageBitmap? {
+    if (!sensorPhotoId.matches(sensorId)) return null
+    val assets = LocalContext.current.assets
+    val photo = remember(assets, sensorId) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(assets, sensorId) {
+        photo.value = withContext(Dispatchers.IO) { loadSensorPhoto(assets, sensorId) }
+    }
+    return photo.value
+}
+
+private fun loadSensorPhoto(assets: AssetManager, sensorId: String): ImageBitmap? {
+    val number = com.team8.soundwalk.data.CampusMapper.labOf(sensorId)
+        ?.removePrefix("sensor ")?.toIntOrNull() ?: return null
+    val path = "sensor_photos/$number.png"
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    return try {
+        assets.open(path).use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        assets.open(path).use { BitmapFactory.decodeStream(it, null, options)?.asImageBitmap() }
+    } catch (_: IOException) {
+        null
+    }
+}
+
+@Composable
+private fun SensorPhotoCover(photo: ImageBitmap, spec: CoverSpec, modifier: Modifier) {
+    val resources = LocalResources.current
+    val packageName = LocalContext.current.packageName
+    val temperatureId = when (spec.tone) {
+        1 -> R.drawable.wrapped_weather_snowflake
+        2 -> R.drawable.wrapped_weather_wind
+        3 -> R.drawable.wrapped_weather_sun
+        4 -> R.drawable.wrapped_weather_heat
+        5 -> R.drawable.wrapped_weather_flame
+        else -> remember(resources, packageName) { optionalUnknownSticker(resources, packageName) }
+    }
+    val genreId = when (spec.genre) {
+        "ballad" -> R.drawable.wrapped_genre_ballad
+        "hiphop" -> R.drawable.wrapped_genre_hiphop
+        "jazz" -> R.drawable.wrapped_genre_jazz
+        "pop" -> R.drawable.wrapped_genre_pop
+        "indie" -> R.drawable.wrapped_genre_indie
+        else -> null
+    }
+    val temperature = if (temperatureId != 0) ImageBitmap.imageResource(temperatureId) else null
+    val genre = if (genreId != null) ImageBitmap.imageResource(genreId) else null
+    val (temperaturePlacement, genrePlacement) = remember(spec.seed) {
+        val random = SeededRng(spec.seed)
+        val corner = (random.next() * 4).toInt().coerceAtMost(3)
+        random.stickerPlacement(corner, .275f) to random.stickerPlacement(3 - corner, .325f)
+    }
+    val textMeasurer = rememberTextMeasurer()
+
+    Box(modifier.aspectRatio(1f).clipToBounds()) {
+        Image(photo, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Canvas(Modifier.fillMaxSize()) {
+            if (temperature != null) {
+                drawSticker(temperature, temperaturePlacement)
+            } else {
+                val center = temperaturePlacement.center(size)
+                val label = textMeasurer.measure(
+                    "?",
+                    style = TextStyle(
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = (size.width * .17f).toSp(),
+                    ),
+                )
+                rotate(temperaturePlacement.angle, center) {
+                    drawText(label, topLeft = center - Offset(label.size.width / 2f, label.size.height / 2f))
+                }
+            }
+            if (genre != null) drawSticker(genre, genrePlacement)
+        }
+    }
+}
+
+// This drawable is optional until the photographer adds it.
+@SuppressLint("DiscouragedApi")
+private fun optionalUnknownSticker(resources: Resources, packageName: String): Int =
+    resources.getIdentifier("sensor_temp_unknown", "drawable", packageName)
+
+private data class StickerPlacement(
+    val onLeft: Boolean,
+    val onTop: Boolean,
+    val widthFraction: Float,
+    val edgeX: Float,
+    val edgeY: Float,
+    val angle: Float,
+) {
+    fun center(size: Size): Offset {
+        val radians = angle * PI / 180
+        // Use the rotated square envelope so the center does not depend on the current PNG.
+        val extent = size.width * widthFraction / 2 * (abs(cos(radians)) + abs(sin(radians))).toFloat()
+        val insetX = size.width * edgeX + extent
+        val insetY = size.width * edgeY + extent
+        return Offset(if (onLeft) insetX else size.width - insetX, if (onTop) insetY else size.height - insetY)
+    }
+}
+
+private fun SeededRng.stickerPlacement(corner: Int, widthFraction: Float) = StickerPlacement(
+    onLeft = corner % 2 == 0,
+    onTop = corner < 2,
+    widthFraction = widthFraction,
+    edgeX = .04f + next() * .02f,
+    edgeY = .04f + next() * .02f,
+    angle = -15f + next() * 30f,
+)
+
+private val stickerShadow = ColorFilter.tint(Color.Black)
+private val shadowSamples = listOf(
+    Offset(-1f, -1f), Offset(0f, -1f), Offset(1f, -1f),
+    Offset(-1f, 0f), Offset.Zero, Offset(1f, 0f),
+    Offset(-1f, 1f), Offset(0f, 1f), Offset(1f, 1f),
+)
+
+private fun DrawScope.drawSticker(image: ImageBitmap, placement: StickerPlacement) {
+    val center = placement.center(size)
+    val scale = size.width * placement.widthFraction / maxOf(image.width, image.height)
+    val bounds = IntSize(
+        (image.width * scale).roundToInt().coerceAtLeast(1),
+        (image.height * scale).roundToInt().coerceAtLeast(1),
+    )
+    val topLeft = IntOffset(
+        (center.x - bounds.width / 2f).roundToInt(),
+        (center.y - bounds.height / 2f).roundToInt(),
+    )
+    rotate(placement.angle, center) {
+        // Spread faint copies of the original PNG alpha silhouette to soften the shadow.
+        val blur = size.width * .007f
+        shadowSamples.forEach { sample ->
+            translate(sample.x * blur, (sample.y + 1f) * blur) {
+                drawImage(
+                    image, dstOffset = topLeft, dstSize = bounds,
+                    alpha = .014f, colorFilter = stickerShadow, filterQuality = FilterQuality.Medium,
+                )
+            }
+        }
+        drawImage(image, dstOffset = topLeft, dstSize = bounds, filterQuality = FilterQuality.Medium)
+    }
+}
+

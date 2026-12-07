@@ -13,14 +13,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -57,21 +61,26 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.team8.soundwalk.R
 import com.team8.soundwalk.mock.CoverSpec
+import com.team8.soundwalk.mock.MockSensor
 import com.team8.soundwalk.mock.soundtrackTrack
 import com.team8.soundwalk.mock.walkAverage
 import com.team8.soundwalk.mock.wrappedStats
 import com.team8.soundwalk.ui.AppViewModel
 import com.team8.soundwalk.ui.components.Cover
 import com.team8.soundwalk.ui.components.SwIconButton
+import com.team8.soundwalk.ui.components.rememberSensorPhoto
 import com.team8.soundwalk.ui.theme.Sw
 import com.team8.soundwalk.ui.theme.WRAPPED_TONE
 import com.team8.soundwalk.ui.theme.toneColors
@@ -82,7 +91,6 @@ import kotlin.random.Random
 fun WrappedScreen(vm: AppViewModel) {
     val stats = remember(vm.walks, vm.heard) { vm.campus.wrappedStats(vm.walks, vm.heard.size) }
     val pager = rememberPagerState { 6 }
-    val tones = listOf(0, 4, 2)
     val soundtrack = remember(stats.favorite) { soundtrackTrack(stats.favorite) }
 
     Box(Modifier.fillMaxSize().background(Sw.Bg)) {
@@ -101,6 +109,10 @@ fun WrappedScreen(vm: AppViewModel) {
             CompositionLocalProvider(LocalWrappedEntrance provides entranceProgress) {
                 if (page == 1) {
                     WalkingTimeCard(stats.totalSeconds / 60, stats.count, stats.heardCount)
+                    return@CompositionLocalProvider
+                }
+                if (page == 2) {
+                    TopSensorsCard(stats.top)
                     return@CompositionLocalProvider
                 }
                 if (page == 3) {
@@ -122,19 +134,9 @@ fun WrappedScreen(vm: AppViewModel) {
                     return@CompositionLocalProvider
                 }
 
-                val c = toneColors(tones[page])
-                val background = if (page == 0) Color(0xFF4385D7) else c.bg
-                Box(Modifier.fillMaxSize().background(background).padding(horizontal = 28.dp, vertical = 96.dp)) {
-                    val on = c.on
-                    when (page) {
-                        0 -> Card(on, "2026 가을 학기", "나의\n캠퍼스 사운드워크", "${stats.count}번 걸으며 캠퍼스의 소리를 모았어요") {
-                            Cover(CoverSpec(WRAPPED_TONE, stats.favorite, 99), Modifier.reveal(.29f).fillMaxWidth(.7f).clip(RoundedCornerShape(10.dp)))
-                        }
-                        2 -> Card(on, "가장 많이 들은 센서", stats.top.firstOrNull()?.first?.name ?: "-", "") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                stats.top.forEachIndexed { i, (s, n) -> RevealText("${i + 1}  ${s.name}  ·  ${n}번", color = on, fontSize = 17.sp, fontWeight = FontWeight.Bold) }
-                            }
-                        }
+                Box(Modifier.fillMaxSize().background(Color(0xFF4385D7)).padding(horizontal = 28.dp, vertical = 96.dp)) {
+                    Card(toneColors(0).on, "2026 가을 학기", "나의\n캠퍼스 사운드워크", "${stats.count}번 걸으며 캠퍼스의 소리를 모았어요") {
+                        Cover(CoverSpec(WRAPPED_TONE, stats.favorite, 99), Modifier.reveal(.29f).fillMaxWidth(.7f).clip(RoundedCornerShape(10.dp)))
                     }
                 }
             }
@@ -183,6 +185,110 @@ private fun RevealText(
         text, modifier = modifier.reveal(delayFraction), color = color, fontSize = fontSize,
         fontWeight = fontWeight, lineHeight = lineHeight, textAlign = textAlign,
     )
+}
+
+@Composable
+private fun TopSensorsCard(sensors: List<Pair<MockSensor, Int>>) {
+    val primary = Color.White
+    val secondary = primary.copy(alpha = .8f)
+    val leader = sensors.firstOrNull()
+    val rowCount = (sensors.size - 1).coerceAtLeast(0)
+    val rowGap = 12.dp
+    val thumbnailSize = 56.dp
+    val density = LocalDensity.current
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize().background(toneColors(2).bg)
+            .navigationBarsPadding().padding(top = 96.dp, bottom = 16.dp),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        val contentMaxWidth = 560.dp
+        val photoWidth = (minOf(maxWidth, contentMaxWidth) - 48.dp).coerceAtLeast(0.dp)
+        val rowHeight = with(density) { maxOf(thumbnailSize, 40.sp.toDp()) }
+        val textHeight = with(density) { 112.sp.toDp() }
+        val listHeight = if (rowCount == 0) 0.dp else rowHeight * rowCount + rowGap * (rowCount - 1) + 25.dp
+        val photoHeight = minOf(photoWidth / 1.4f, maxOf(112.dp, maxHeight - textHeight - 38.dp - listHeight))
+
+        Column(
+            modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+        ) {
+            RevealText("MY SOUNDWALK", color = secondary, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            RevealText(
+                "가장 많이 들은 센서", color = primary, fontSize = 28.sp, lineHeight = 34.sp,
+                fontWeight = FontWeight.ExtraBold, delayFraction = .10f,
+            )
+            Spacer(Modifier.height(14.dp))
+
+            if (leader == null) {
+                RevealText("아직 감상한 센서가 없어요", color = secondary, fontSize = 16.sp)
+            } else {
+                val (sensor, count) = leader
+                Box(Modifier.fillMaxWidth().height(photoHeight).reveal(.20f).clip(RoundedCornerShape(14.dp))) {
+                    RankedSensorPhoto(sensor.id, Modifier.fillMaxSize())
+                    Text(
+                        "TOP 1", color = primary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(12.dp).clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF123F3B)).padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    sensor.name, color = primary, fontSize = 32.sp, lineHeight = 38.sp,
+                    fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.reveal(.25f),
+                )
+                Spacer(Modifier.height(2.dp))
+                RevealText("${count}번 감상", color = secondary, fontSize = 16.sp, lineHeight = 23.sp, delayFraction = .28f)
+
+                if (rowCount > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(primary.copy(alpha = .2f)))
+                    Spacer(Modifier.height(12.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(rowGap)) {
+                        sensors.drop(1).forEachIndexed { index, (rankedSensor, plays) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().reveal(.30f + index * .035f),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    (index + 2).toString(), color = primary, fontSize = 23.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.width(22.dp),
+                                )
+                                RankedSensorPhoto(rankedSensor.id, Modifier.size(thumbnailSize).clip(RoundedCornerShape(8.dp)))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        rankedSensor.name, color = primary, fontSize = 17.sp, lineHeight = 22.sp,
+                                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        "캠퍼스 사운드워크", color = secondary, fontSize = 12.sp, lineHeight = 17.sp,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Text(
+                                    "${plays}번", color = primary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.End, maxLines = 1, softWrap = false,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RankedSensorPhoto(sensorId: String, modifier: Modifier) {
+    val photo = rememberSensorPhoto(sensorId)
+    if (photo != null) {
+        Image(photo, contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
+    } else {
+        Box(modifier.background(Sw.Surface2))
+    }
 }
 
 @Composable

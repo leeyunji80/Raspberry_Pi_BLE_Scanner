@@ -308,9 +308,9 @@ data class LiveValue(
     val temperatureRejected: Boolean,
 )
 
-data class CoverSpec(val tone: Int, val genre: String, val seed: Int)
+data class CoverSpec(val tone: Int, val genre: String, val seed: Int, val sensorId: String? = null)
 
-fun sensorCover(campus: Campus, id: String, genre: String) = CoverSpec(campus.tone(id), genre, fnv(id))
+fun sensorCover(campus: Campus, id: String, genre: String) = CoverSpec(campus.tone(id), genre, fnv(id), sensorId = id)
 
 // ───────── 걷기 기록 ─────────
 /** 걷기 중 지난 센서 하나와 그때의 값(WD-5). co2Kind 는 "CO2"(실측) 또는 "eCO2"(추정). */
@@ -453,7 +453,7 @@ fun Campus.wrappedStats(walks: List<Walk>, heardCount: Int): WrappedStats {
         secs[w.genre] = (secs[w.genre] ?: 0) + w.seconds
         total += w.seconds
     }
-    val top = counts.entries.sortedByDescending { it.value }.take(3).map { sensor(it.key) to it.value }
+    val top = counts.entries.sortedByDescending { it.value }.take(5).map { sensor(it.key) to it.value }
     val genres = READY_GENRES.map { Triple(it.id, it.name, secs[it.id] ?: 0) }.sortedByDescending { it.third }
     return WrappedStats(top, walks.filter { walkAverage(it).isFinite() }.minByOrNull { walkAverage(it) }, genres, total, walks.size, heardCount, genres.first().first)
 }
