@@ -6,6 +6,7 @@ import com.team8.soundwalk.data.local.HistoryDao
 import com.team8.soundwalk.data.local.HistoryPointEntity
 import com.team8.soundwalk.data.local.HistoryRangeEntity
 import com.team8.soundwalk.network.SensorApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -51,31 +52,33 @@ class HistoryRepository(
     val enabled: Boolean get() = apiKey.isNotBlank()
 
     /**
-     * [lab](sensor 07 형식)의 어제·오늘 필요한 구간([targets])이 캐시에 있도록 한다. 빠진 구간만 서버에 요청한다.
-     * @return 캐시를 쓸 수 있으면 true. 키가 없거나 요청이 실패하면 false(이미 있던 캐시는 그대로 쓴다).
+     * 오늘의 필요한 구간을 먼저 채운다. 어제 비교가 필요한 화면에선 두 구간을 독립적으로 요청한다.
+     * @return 요청한 구간을 모두 조회했거나 캐시에 있으면 true. 실패해도 이미 받은 캐시는 쓴다.
      */
-    suspend fun ensure(lab: String): Boolean {
+    suspend fun ensure(lab: String, includeYesterday: Boolean = true): Boolean {
         if (!enabled) return false
         return mutex.withLock {
             val now = clock() / 1000
             dao.prunePoints(now - KEEP_SEC)
             dao.pruneRanges(now - KEEP_SEC)
-            for ((from, to) in targets(now)) {
+            var complete = true
+            for ((from, to) in targets(now, includeYesterday)) {
                 for ((s, e) in missing(dao.ranges(lab), from, to)) {
-                    if (!fetch(lab, s, e)) return@withLock false
+                    if (!fetch(lab, s, e)) {
+                        complete = false
+                        break
+                    }
                 }
             }
-            true
+            complete
         }
     }
 
-    /** 받아야 하는 구간(초): ① 어제 같은 시각 ±15분 ② 오늘 0시(또는 75분 전 중 이른 쪽) ~ 지금. 모두 48시간 안이다. */
-    internal fun targets(now: Long): List<Pair<Long, Long>> {
+    /** 오늘 0시(또는 75분 전 중 이른 쪽)부터 지금까지. 비교할 때만 어제 같은 시각 ±15분을 추가한다. */
+    private fun targets(now: Long, includeYesterday: Boolean): List<Pair<Long, Long>> = buildList {
         val midnight = Instant.ofEpochSecond(now).atZone(zone).toLocalDate().atStartOfDay(zone).toEpochSecond()
-        return listOf(
-            (now - DAY_SEC - YESTERDAY_HALF_SEC) to (now - DAY_SEC + YESTERDAY_HALF_SEC),
-            minOf(midnight, now - 75 * 60) to now,
-        )
+        add(minOf(midnight, now - 75 * 60) to now)
+        if (includeYesterday) add((now - DAY_SEC - YESTERDAY_HALF_SEC) to (now - DAY_SEC + YESTERDAY_HALF_SEC))
     }
 
     /** 캐시에 있는 구간을 빼고 남는 구간. 끝부분 [REFRESH_SEC](10분) 미만의 틈은 무시해 너무 자주 부르지 않는다. */
@@ -103,6 +106,8 @@ class HistoryRepository(
                 lastCallAt = clock()
                 val r = try {
                     api.history(apiKey, lab, start, end, LIMIT, cursor)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     log("이력 조회 오류($lab): ${e.message}")
                     return false

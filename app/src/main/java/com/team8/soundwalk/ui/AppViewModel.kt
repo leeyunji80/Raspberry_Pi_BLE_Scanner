@@ -274,10 +274,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         stats = stats + (CampusMapper.idOf(lab) to st)
     }
 
-    private suspend fun ensureHistoryLab(lab: String) {
+    private suspend fun ensureHistoryLab(lab: String, includeYesterday: Boolean = true) {
         if (!history.enabled || !historyLoading.add(lab)) return
         try {
-            history.ensure(lab)
+            history.ensure(lab, includeYesterday)
             refreshStats(lab)
         } finally {
             historyLoading.remove(lab)
@@ -474,9 +474,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 (getApplication<Application>().getSystemService(android.bluetooth.BluetoothManager::class.java))?.adapter?.isEnabled ?: false
             }.getOrDefault(true)
         }
-        // 이력 파생 값(1시간 변화 등)은 시간이 지나면 달라지므로 5분마다 캐시에서 다시 계산한다.
-        if (statTick++ % 1500 == 0 && stats.isNotEmpty()) {
-            viewModelScope.launch { stats.keys.mapNotNull { CampusMapper.labOf(it) }.forEach { refreshStats(it) } }
+        // 5분마다 캐시에서 다시 계산한다. 걷는 중에는 수신 중인 센서의 빠진 오늘 구간도 채운다.
+        if (statTick++ % 1500 == 0) {
+            val activeLab = live?.takeIf { !it.paused && campus.real }?.nearest?.let(CampusMapper::labOf)
+            viewModelScope.launch {
+                stats.keys.mapNotNull { CampusMapper.labOf(it) }.forEach { refreshStats(it) }
+                if (activeLab != null) ensureHistoryLab(activeLab, includeYesterday = false)
+            }
         }
         val l = live
         if (l != null) {

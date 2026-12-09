@@ -225,12 +225,43 @@ class HistoryRepositoryTest {
         assertEquals(2, api.calls.size)
         // 모든 요청이 어제·오늘(48시간) 안이다.
         api.calls.forEach { assertTrue("start=${it.start}", nowSec - it.start.toLong() <= 2 * day) }
-        // ① 어제 같은 시각 ±15분
-        assertEquals((nowSec - day - 900).toDouble(), api.calls[0].start, 5.0)
-        assertEquals(1800.0, api.calls[0].end - api.calls[0].start, 5.0)
-        // ② 오늘 구간은 지금에서 끝나고 하루를 넘지 않는다
-        assertEquals(nowSec.toDouble(), api.calls[1].end, 5.0)
-        assertTrue(api.calls[1].end - api.calls[1].start <= day)
+        // ① 오늘 구간은 지금에서 끝나고 하루를 넘지 않는다
+        assertEquals(nowSec.toDouble(), api.calls[0].end, 5.0)
+        assertTrue(api.calls[0].end - api.calls[0].start <= day)
+        // ② 어제 같은 시각 ±15분
+        assertEquals((nowSec - day - 900).toDouble(), api.calls[1].start, 5.0)
+        assertEquals(1800.0, api.calls[1].end - api.calls[1].start, 5.0)
+    }
+
+    @Test fun `어제 비교가 실패해도 오늘 이력으로 두 음악 입력을 계산한다`() = runBlocking {
+        val api = FakeApi { c ->
+            if (c.end < nowSec - day / 2) Response.error(400, "".toResponseBody())
+            else Response.success(HistoryResponse(2, rows(nowSec - 3600 to 10.0, nowSec - 60 to 12.0), null))
+        }
+        val repo = HistoryRepository(api, "key", FakeHistoryDao(), { now }, { now += it })
+        assertFalse(repo.ensure("sensor 07"))
+        assertEquals(2, api.calls.size)
+        val stats = repo.stats("sensor 07")
+        assertEquals(2f, stats.d1hTemp!!, 0.01f)
+        assertEquals(2f, stats.dailyRange!!, 0.01f)
+        assertNull(stats.yesterdayTemp)
+    }
+
+    @Test fun `걷는 중 갱신은 오늘의 빠진 끝 구간만 채운다`() = runBlocking {
+        val api = FakeApi { c ->
+            Response.success(HistoryResponse(1, rows(c.end.toLong() - 60 to 12.0), null))
+        }
+        val repo = HistoryRepository(api, "key", FakeHistoryDao(), { now }, { now += it })
+        assertTrue(repo.ensure("sensor 07", includeYesterday = false))
+        val firstEnd = api.calls.single().end
+        now += 5 * 60_000
+        assertTrue(repo.ensure("sensor 07", includeYesterday = false))
+        assertEquals(1, api.calls.size)
+        now += 5 * 60_000
+        assertTrue(repo.ensure("sensor 07", includeYesterday = false))
+        assertEquals(2, api.calls.size)
+        assertEquals(firstEnd, api.calls.last().start, 0.0)
+        assertEquals(nowSec.toDouble(), api.calls.last().end, 0.0)
     }
 
     @Test fun `다음 페이지는 이어 받되 3페이지에서 멈춘다`() = runBlocking {
@@ -275,7 +306,7 @@ class HistoryRepositoryTest {
         }
         val repo = HistoryRepository(api, "key", FakeHistoryDao(), { now }, { waited += it; now += it })
         assertTrue(repo.ensure("sensor 07"))
-        // 어제 구간: 429 → 다시 요청(2회), 오늘 구간: 1회
+        // 오늘 구간: 429 → 다시 요청(2회), 어제 구간: 1회
         assertEquals(3, api.calls.size)
         assertTrue(waited >= 7000)
     }
