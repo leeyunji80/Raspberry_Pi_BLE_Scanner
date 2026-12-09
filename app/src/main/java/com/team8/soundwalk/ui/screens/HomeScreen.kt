@@ -194,7 +194,7 @@ fun HomeScreen(vm: AppViewModel, onStartWalk: () -> Unit) {
             ) {
                 Column(Modifier.weight(1f)) {
                     Text("캠퍼스 랩드", color = Sw.OnAccent, fontWeight = FontWeight.ExtraBold, fontSize = 22.sp)
-                    Text("12월 첫 주에 열려요", color = Sw.OnAccent.copy(alpha = .74f), fontSize = 13.sp)
+                    Text("한 학기 걷기를 모아 봤어요",color = Sw.OnAccent.copy(alpha = .74f), fontSize = 13.sp)
                     Spacer(Modifier.height(14.dp))
                     Row {
                         Text("들어 본 센서", color = Sw.OnAccent.copy(alpha = .74f), fontSize = 13.sp, modifier = Modifier.weight(1f))

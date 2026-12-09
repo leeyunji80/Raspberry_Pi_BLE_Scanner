@@ -107,7 +107,7 @@ fun RecordsScreen(vm: AppViewModel) {
                             Text("캠퍼스 랩드", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.PushPin, null, tint = Sw.Accent, modifier = Modifier.size(14.dp))
-                                Text("  12월 첫 주에 열려요", color = Sw.Text2, fontSize = 13.sp)
+                                Text("  한 학기 걷기를 모아 봤어요", color = Sw.Text2, fontSize = 13.sp)
                             }
                         }
                     }

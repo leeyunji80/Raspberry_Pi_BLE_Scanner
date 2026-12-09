@@ -583,15 +583,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!playbackMusic || music.genre != t.genre) { music.start(t.genre); music.setGenre(t.genre); playbackMusic = true }
         val c = campus
         val w = t.walkId?.let { id -> walks.firstOrNull { it.id == id } }
-        val ids = when {
-            t.sensorId != null -> listOf(t.sensorId)
-            w != null -> w.sensorIds
+        // 랩드 사운드트랙: 한 학기 걷기에서 들은 센서를 오래된 걷기부터 차례로 이어 한 곡으로 만든다(12/09).
+        // 예전에는 지금 캠퍼스에서 가장 따뜻한 센서 하나로 만들어 "한 학기의 소리"와 맞지 않았다.
+        val soundtrack = t.kind == "soundtrack"
+        val steps: List<Pair<Walk?, String>> = when {
+            soundtrack -> walks.reversed().flatMap { sw -> sw.sensorIds.map { sw to it } }
+            t.sensorId != null -> listOf(null to t.sensorId)
+            w != null -> w.sensorIds.map { w to it }
             else -> emptyList()
         }
-        // 걷기 곡인데 들은 센서가 없으면 소리를 내지 않는다(다른 센서 값으로 대신 만들지 않음).
-        if (w != null && ids.isEmpty()) { music.updateLevels(emptyMap()); music.setHold(0f); return }
+        val ids = steps.map { it.second }
+        // 걷기 곡·사운드트랙인데 들은 센서가 없으면 소리를 내지 않는다(다른 센서 값으로 대신 만들지 않음).
+        if ((w != null || soundtrack) && ids.isEmpty()) { music.updateLevels(emptyMap()); music.setHold(0f); return }
         val idx = (p.position / t.duration * ids.size).toInt().coerceIn(0, maxOf(0, ids.size - 1))
         val current = ids.getOrNull(idx) ?: c.ranked.firstOrNull()?.id ?: return
+        val stepWalk = steps.getOrNull(idx)?.first ?: w
         music.setHold(0f)
         music.updateLevels(mapOf(current to 1f))
         if (t.id.startsWith("rule:")) {
@@ -606,9 +612,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (musicTick++ % 5 == 0) {
-            val pass = w?.passes?.getOrNull(idx)
-            val hour = w?.time?.substringBefore(":")?.toIntOrNull() ?: LocalTime.now().hour
-            music.updateParams(MusicParams.of(inputFor(current, w?.avgSpeed, hour, pass?.temp, pass?.co2)))
+            val pass = stepWalk?.passes?.firstOrNull { it.sensorId == current }
+            val hour = stepWalk?.time?.substringBefore(":")?.toIntOrNull() ?: LocalTime.now().hour
+            music.updateParams(MusicParams.of(inputFor(current, stepWalk?.avgSpeed, hour, pass?.temp, pass?.co2)))
         }
     }
 

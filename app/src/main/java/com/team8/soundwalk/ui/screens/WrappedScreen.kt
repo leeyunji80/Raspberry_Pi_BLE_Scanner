@@ -176,10 +176,12 @@ private fun RevealText(
     lineHeight: TextUnit = TextUnit.Unspecified,
     textAlign: TextAlign? = null,
     delayFraction: Float = .04f,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     Text(
         text, modifier = modifier.reveal(delayFraction), color = color, fontSize = fontSize,
         fontWeight = fontWeight, lineHeight = lineHeight, textAlign = textAlign,
+        maxLines = maxLines, softWrap = maxLines != 1,
     )
 }
 
@@ -607,7 +609,12 @@ private fun GenreCard(genres: List<Triple<String, String, Int>>) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    RevealText(leader.second, delayFraction = .12f, color = ink, fontSize = 64.sp, lineHeight = 68.sp, fontWeight = FontWeight.ExtraBold)
+                    // "발라드"처럼 세 글자 장르는 64sp 면 두 줄로 깨져서 한 줄에 맞게 줄인다(12/09 폰 확인).
+                    val leaderSize = if (leader.second.length >= 3) 44.sp else 64.sp
+                    RevealText(
+                        leader.second, delayFraction = .12f, color = ink, fontSize = leaderSize, lineHeight = leaderSize,
+                        fontWeight = FontWeight.ExtraBold, maxLines = 1,
+                    )
                     RevealText(
                         "${longest / 60}분",
                         color = ink, fontSize = 34.sp, fontWeight = FontWeight.Bold,
